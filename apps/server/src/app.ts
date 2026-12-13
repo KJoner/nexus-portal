@@ -23,6 +23,7 @@ import { LEGACY_ADMIN_ID } from './db';
 import type { Env } from './env';
 import type { HealthChecker } from './health/checker';
 import { pageTitleFetcher, type TitleFetcher } from './net/title';
+import { Background } from './http/background';
 import { loadDownloads, type Downloads } from './downloads/downloads';
 import { apiError, csrf, headers, isHttps, opConflict, quotaExceeded, rateLimited, v2Error } from './http/security';
 import { RateLimiter, type LimitKind } from './http/limits';
@@ -76,6 +77,8 @@ export interface Deps {
   sseRecheckMs?: number;
   /** v0.5 收藏到 Nexus: reads a shared page's title (default: public addresses only, like wallpaper imports). */
   pageTitle?: TitleFetcher;
+  /** v0.5.1: work after the answer (the title of a quick save); index.ts waits for it on shutdown. */
+  background?: Background;
   /** v0.5 下载中心 (default: read from env.downloadsDir / env.shortcutUrl). */
   downloads?: Downloads;
   now?: () => number;
@@ -657,7 +660,10 @@ export function createApp(deps: Deps) {
   // 收藏到 Nexus reads a shared page's title from the internet: a `fetch` token of the account first.
   const pageTitle = deps.pageTitle ?? pageTitleFetcher(sources.importPolicy);
   const fetchTitle = async (ownerId: string, url: string) => (limits.take('fetch', `acct:${ownerId}`) ? null : pageTitle(url));
-  registerItemsApi(app, { db: repo.db, repo, secrets, icons, fetchTitle, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items) });
+  // v0.5.1: the title is read after the save was answered (never on the shortcut's time).
+  const background = deps.background ?? new Background();
+  const later = (label: string, task: () => Promise<void>) => background.run(label, task);
+  registerItemsApi(app, { db: repo.db, repo, secrets, icons, fetchTitle, later, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items) });
 
   // ── Account (v2) ────────────────────────────────────────────────────────
   app.get('/api/v2/me', async (c) => {

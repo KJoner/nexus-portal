@@ -22,6 +22,7 @@ import { cleanLegacyDaily } from './wallpapers/legacy';
 import { Commons, Daily, Gallery, Unsplash } from './wallpapers/sources';
 import { WallpaperStore } from './wallpapers/store';
 import { DEFAULT_QUOTAS, Quota } from './quota';
+import { Background } from './http/background';
 
 async function main() {
   const env = readEnv();
@@ -79,6 +80,7 @@ async function main() {
   const revocations = new Revocations({ db, users, devices, pairings, oidc, secrets: box, peer: env.peerRevocation ? { product: 'litesync', ...env.peerRevocation } : null });
   revocations.start();
   const identity = oidc && env.identityStatus ? new IdentityStatus({ oidc, adminUrl: env.identityStatus.adminUrl, users, revocations }) : null;
+  const background = new Background();
   const app = createApp({
     env,
     repo,
@@ -99,6 +101,7 @@ async function main() {
     linkwarden: new Linkwarden(db, box, policy, undefined, LEGACY_ADMIN_ID),
     sources,
     mail,
+    background,
   });
   const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port }, (info) => {
     const version = process.env.NEXUS_VERSION ? ` ${process.env.NEXUS_VERSION}` : '';
@@ -124,7 +127,11 @@ async function main() {
     mail?.stop();
     revocations.stop();
     server.close();
-    void db.close().finally(() => process.exit(0));
+    // A page title still being read (v0.5.1) gets a few seconds; compose allows 15 s to stop.
+    void background
+      .settle(6000)
+      .then(() => db.close())
+      .finally(() => process.exit(0));
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

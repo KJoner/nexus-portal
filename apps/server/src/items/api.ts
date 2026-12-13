@@ -78,6 +78,11 @@ export interface ItemsApiDeps {
    * Absent or null: the host name is used.
    */
   fetchTitle?: (ownerId: string, url: string) => Promise<string | null>;
+  /**
+   * v0.5.1: runs work after the answer was sent (false: not started, too much running already).
+   * Absent: the title of a save without one stays the host name.
+   */
+  later?: (label: string, task: () => Promise<void>) => boolean;
   now?: () => number;
 }
 
@@ -668,15 +673,19 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
         const path = folderId && folderId !== LOCKED_CATEGORY.none ? groupPath(cats, folderId) : [];
         return path.length ? path.join(' / ') : '未分组';
       };
-      const answer = async (item: Item, result: QuickSaveAnswer['result'], status: 200 | 201) => {
+      const answer = async (item: Item, result: QuickSaveAnswer['result'], status: 200 | 201, titlePending = false) => {
         const group = await groupLabel(item.folderId);
-        const body: QuickSaveAnswer = { ok: true, result, title: item.title, url: item.url, group, message: result === 'created' ? `已收藏「${item.title}」到「${group}」` : `已经收藏过了：「${item.title}」在「${group}」` };
+        const message = result === 'created' ? `已收藏「${item.title}」到「${group}」${titlePending ? '，网页标题稍后自动补上' : ''}` : `已经收藏过了：「${item.title}」在「${group}」`;
+        const body: QuickSaveAnswer = { ok: true, result, title: item.title, url: item.url, group, message, ...(titlePending ? { titlePending: true } : {}) };
         return c.json(body, status);
       };
       // Saved before: say where, change nothing (and fetch nothing).
       const before = await store.findByUrl(ownerId, shared.url);
       if (before) return await answer(before, 'exists', 200);
-      const title = shared.title ?? ((await deps.fetchTitle?.(ownerId, shared.url).catch(() => null)) || null) ?? fallbackTitle(shared.url);
+      // v0.5.1: no title with the share (missing, empty, or just the address) — save under the host
+      // name now and answer at once; the page's own title is read afterwards (refineTitle). Reading it
+      // before answering made the shortcut wait on someone else's server (up to 20 s, 0.5.0).
+      const title = shared.title ?? fallbackTitle(shared.url);
       let revision = 0;
       const saved = await db.tx(async () => {
         await repo.lock(ownerId);
@@ -691,11 +700,36 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
         return { item, created: true };
       });
       if (revision) repo.emit(ownerId, revision);
-      return await answer(saved.item, saved.created ? 'created' : 'exists', saved.created ? 201 : 200);
+      const pending = saved.created && !shared.title && !!deps.fetchTitle && !!deps.later?.('网页标题', () => refineTitle(ownerId, saved.item.id, saved.item.url, title));
+      return await answer(saved.item, saved.created ? 'created' : 'exists', saved.created ? 201 : 200, pending);
     } catch (e) {
       return fail(c, e);
     }
   });
+
+  /**
+   * v0.5.1: the page title of a quick save that came without one, after the answer was sent. It
+   * replaces the host name only while the item is live, its title is still that host name, and no
+   * one has set its title since it was saved (no field version for `title`) — an edit made in the
+   * meantime, on any device, is never overwritten. A normal change: new version, change record,
+   * account revision, so the web app and the extension get it through the usual sync. No title
+   * found (unreachable, refused, timed out, not HTML): nothing happens, the host name stays.
+   */
+  async function refineTitle(ownerId: string, id: string, url: string, placeholder: string): Promise<void> {
+    const found = await deps.fetchTitle!(ownerId, url).catch(() => null);
+    const real = found ? [...found.replace(/\s+/g, ' ').trim()].slice(0, ITEM_LIMITS.title).join('').trim() : '';
+    if (!real || real === placeholder) return;
+    let revision = 0;
+    await db.tx(async () => {
+      await repo.lock(ownerId);
+      const item = await store.get(ownerId, id);
+      if (!item || item.deletedAt !== null || item.title !== placeholder) return;
+      if ((await store.fieldVersions(ownerId, id)).title) return;
+      await store.update(ownerId, id, { title: real });
+      revision = (await repo.bump(ownerId)).revision;
+    });
+    if (revision) repo.emit(ownerId, revision);
+  }
 
   // ── import / export (需求 §8.3) — sessions only ─────────────────────────
   /**

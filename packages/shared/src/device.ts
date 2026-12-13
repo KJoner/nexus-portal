@@ -58,6 +58,11 @@ export interface QuickSaveAnswer {
   url: string;
   /** Where it is: 「工作 / 开发」 or 未分组. */
   group: string;
+  /**
+   * v0.5.1: saved under the host name because the share had no title; the page's own title is read
+   * after this answer and replaces it (unless someone edits the title first).
+   */
+  titlePending?: true;
 }
 
 export interface DeviceInfo {

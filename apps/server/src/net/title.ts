@@ -1,4 +1,4 @@
-import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { isAllowed, type NetPolicy } from './ip';
@@ -9,13 +9,18 @@ import { guardedLookup } from './probe';
  * on iOS share only the address). Same network policy as the remote wallpaper import — public
  * addresses only, re-checked on every redirect hop (at most 3), DNS answers checked when connecting —
  * plus a short time limit and only the beginning of the page (the title is in the head). Never
- * throws: no title is an answer (the caller falls back to the host name).
+ * throws: no title is an answer (the caller keeps the host name).
+ *
+ * v0.5.1: the time limit is for the whole fetch, redirects included (it was per hop: up to 4 × 5 s);
+ * a connection that breaks after part of the page arrived still gives the title in that part. Since
+ * 0.5.1 this runs after the save was answered (items/api.ts), so it never delays the shortcut.
  */
 const MAX_BYTES = 256 * 1024;
 const TIMEOUT_MS = 5000;
 const MAX_HOPS = 3;
 
 export type TitleFetcher = (url: string) => Promise<string | null>;
+type Page = { body: Buffer; charset: string | null };
 
 export function pageTitleFetcher(policy: NetPolicy, opts: { timeoutMs?: number; maxBytes?: number } = {}): TitleFetcher {
   return async (raw) => {
@@ -26,7 +31,7 @@ export function pageTitleFetcher(policy: NetPolicy, opts: { timeoutMs?: number; 
       return null;
     }
     try {
-      const page = await head(url, policy, opts.timeoutMs ?? TIMEOUT_MS, opts.maxBytes ?? MAX_BYTES, 0);
+      const page = await head(url, policy, Date.now() + (opts.timeoutMs ?? TIMEOUT_MS), opts.maxBytes ?? MAX_BYTES, 0);
       return page ? titleOf(page.body, page.charset) : null;
     } catch {
       return null;
@@ -34,55 +39,67 @@ export function pageTitleFetcher(policy: NetPolicy, opts: { timeoutMs?: number; 
   };
 }
 
-function head(url: URL, policy: NetPolicy, timeoutMs: number, maxBytes: number, hops: number): Promise<{ body: Buffer; charset: string | null } | null> {
+/** The start of the page at `url` (following redirects), or null — by `deadline` (epoch ms) at the latest. */
+function head(url: URL, policy: NetPolicy, deadline: number, maxBytes: number, hops: number): Promise<Page | null> {
   return new Promise((resolve) => {
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return resolve(null);
+    const left = deadline - Date.now();
+    if (left <= 0 || (url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return resolve(null);
     const literal = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(literal) && !isAllowed(literal, policy)) return resolve(null);
     const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
     let done = false;
-    const finish = (v: { body: Buffer; charset: string | null } | null) => {
+    let req: ClientRequest | undefined;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let charset: string | null = null;
+    const finish = (v: Page | null | Promise<Page | null>) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      req.destroy();
+      req?.destroy();
       resolve(v);
     };
-    const req = send(url, { method: 'GET', lookup: guardedLookup(policy), headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8', 'user-agent': 'Mozilla/5.0 (compatible; NexusPortal/1; +page-title)' }, agent: false }, (res: IncomingMessage) => {
-      const status = res.statusCode ?? 0;
-      if (status >= 300 && status < 400 && res.headers.location) {
-        res.resume();
-        if (hops >= MAX_HOPS) return finish(null);
-        let next: URL;
-        try {
-          next = new URL(res.headers.location, url);
-        } catch {
+    /** What arrived so far (a connection that broke after the head still has the title). */
+    const partial = () => (size ? { body: Buffer.concat(chunks).subarray(0, maxBytes), charset } : null);
+    const timer = setTimeout(() => finish(partial()), left);
+    try {
+      req = send(url, { method: 'GET', lookup: guardedLookup(policy), headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8', 'user-agent': 'Mozilla/5.0 (compatible; NexusPortal/1; +page-title)' }, agent: false }, (res: IncomingMessage) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          if (hops >= MAX_HOPS) return finish(null);
+          let next: URL;
+          try {
+            next = new URL(res.headers.location, url);
+          } catch {
+            return finish(null);
+          }
+          // The next hop gets what is left of the same deadline.
+          return finish(head(next, policy, deadline, maxBytes, hops + 1).catch(() => null));
+        }
+        const type = String(res.headers['content-type'] ?? '').toLowerCase();
+        if (status >= 400 || (type && !/text\/html|application\/xhtml/.test(type))) {
+          res.resume();
           return finish(null);
         }
-        done = true;
-        clearTimeout(timer);
-        req.destroy();
-        return void head(next, policy, timeoutMs, maxBytes, hops + 1).then(resolve, () => resolve(null));
-      }
-      const type = String(res.headers['content-type'] ?? '').toLowerCase();
-      if (status >= 400 || (type && !/text\/html|application\/xhtml/.test(type))) {
-        res.resume();
-        return finish(null);
-      }
-      const charset = /charset=([\w-]+)/.exec(type)?.[1] ?? null;
-      const chunks: Buffer[] = [];
-      let size = 0;
-      res.on('data', (c: Buffer) => {
-        chunks.push(c);
-        size += c.length;
-        // Enough: the title is in the head, and the head is at the start.
-        if (size >= maxBytes || /<\/title>/i.test(c.toString('latin1'))) finish({ body: Buffer.concat(chunks).subarray(0, maxBytes), charset });
+        charset = /charset=([\w-]+)/.exec(type)?.[1] ?? null;
+        res.on('data', (c: Buffer) => {
+          chunks.push(c);
+          size += c.length;
+          // Enough: the title is in the head, and the head is at the start.
+          if (size >= maxBytes || /<\/title>/i.test(c.toString('latin1'))) finish(partial());
+        });
+        res.on('end', () => finish(partial()));
+        // Reset, aborted, closed early: whatever arrived.
+        res.on('error', () => finish(partial()));
+        res.on('close', () => finish(partial()));
       });
-      res.on('end', () => finish({ body: Buffer.concat(chunks), charset }));
-      res.on('error', () => finish(null));
-    });
-    const timer = setTimeout(() => finish(null), timeoutMs);
-    req.on('error', () => finish(null));
+    } catch {
+      // An address Node refuses to send (odd characters, bad port): no title.
+      return finish(null);
+    }
+    // DNS failure, refused, TLS failure, blocked address: no title.
+    req.on('error', () => finish(partial()));
     req.end();
   });
 }

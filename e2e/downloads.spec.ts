@@ -72,6 +72,18 @@ test('signed in: 下载中心 from the home page, a 授权码 into 工作; the s
     expect(found.filter((i) => i.url === url).map((i) => i.folderId)).toEqual(['work']);
     await page.goto('/settings/favorites?view=group:work');
     await expect(page.getByRole('listbox').getByText('分享来的文章').first()).toBeVisible();
+    // v0.5.1: only the address (no title field at all) — saved under the host name and answered at
+    // once; the page's title is read afterwards. This host does not resolve, so it keeps the host name.
+    const bare = `https://bare-${Date.now()}.example.test/page`;
+    const started = Date.now();
+    const quick = await phone.post('/api/v2/quick-save', { headers: { authorization: `Bearer ${token}` }, data: { url: bare } });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(quick.status()).toBe(201);
+    const host = new URL(bare).hostname;
+    expect(await quick.json()).toMatchObject({ title: host, titlePending: true, message: `已收藏「${host}」到「工作」，网页标题稍后自动补上` });
+    await expect
+      .poll(async () => ((await (await page.request.get(`/api/v2/items?q=${encodeURIComponent(host)}`)).json()).items as { url: string; title: string }[]).filter((i) => i.url === bare).map((i) => i.title))
+      .toEqual([host]);
     // A token that only adds: reading is refused.
     expect((await phone.get('/api/v2/snapshot', { headers: { authorization: `Bearer ${token}` } })).status()).toBe(403);
 

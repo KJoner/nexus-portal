@@ -1,4 +1,4 @@
-import { MAX_SHORTCUT_DEVICES, type DeviceInfo, type QuickSaveAnswer, type ShortcutGrant, type SnapshotResponse } from '@nexus/shared';
+import { MAX_SHORTCUT_DEVICES, type ChangesResponse, type DeviceInfo, type QuickSaveAnswer, type ShortcutGrant, type SnapshotResponse } from '@nexus/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DIALECTS } from '../db/testing';
 import { buildTestApp, write, type TestApp } from '../testing/app';
@@ -19,15 +19,17 @@ afterEach(async () => {
 });
 
 const titles: Record<string, string | null> = {};
-async function setup(dialect: 'sqlite' | 'pg') {
+/** v0.5.1: how the page of an address answers — a title, nothing, an error, or later (a promise). */
+const pages: Record<string, () => Promise<string | null>> = {};
+async function setup(dialect: 'sqlite' | 'pg', items = 5) {
   const fetched: string[] = [];
   t = await buildTestApp({
     dialect,
     idp: await fakeIdp(),
-    quotas: { items: 5, wallpapers: 50, icons: 200, storageBytes: 1 << 30 },
+    quotas: { items, wallpapers: 50, icons: 200, storageBytes: 1 << 30 },
     pageTitle: async (url) => {
       fetched.push(url);
-      return titles[url] ?? null;
+      return pages[url] ? pages[url]() : (titles[url] ?? null);
     },
   });
   const app = t;
@@ -94,25 +96,32 @@ describe.each(DIALECTS)('v0.5 收藏到 Nexus（%s）', (dialect) => {
     expect([unfiled.status, unfiled.body.group]).toEqual([201, '未分组']);
   });
 
-  it('读法：Safari 网页、只有网址（读网页标题，读不到用域名）、App 分享的一句话、表单与纯文本', async () => {
-    const { as, share, fetched } = await setup(dialect);
+  it('读法：Safari 网页、只有网址（先存域名，随后换成网页标题；读不到保留域名）、App 分享的一句话、表单与纯文本', async () => {
+    const { app, as, share, fetched } = await setup(dialect);
     const a = await as(`qs-read-${dialect}`);
     const token = ((await a.grant()).body as unknown as ShortcutGrant).token;
     titles['https://news.example.org/p/1'] = '读到的标题';
-    // Chrome / Edge: only the address (the title field is the address itself) → the page's title.
+    // Chrome / Edge: only the address (the title field is the address itself) → saved under the host
+    // name at once (v0.5.1), the page's title replaces it right after.
     const chrome = await share(token, { input: 'https://news.example.org/p/1', title: 'https://news.example.org/p/1' });
-    expect([chrome.status, chrome.body.title]).toEqual([201, '读到的标题']);
+    expect([chrome.status, chrome.body.title, chrome.body.titlePending]).toEqual([201, 'news.example.org', true]);
+    expect(chrome.body.message).toBe('已收藏「news.example.org」到「未分组」，网页标题稍后自动补上');
+    await app.settle();
     expect(fetched).toEqual(['https://news.example.org/p/1']);
-    // Nothing readable: the host name.
+    expect((await a.snapshot()).items.find((i) => i.url === 'https://news.example.org/p/1')!.title).toBe('读到的标题');
+    // Nothing readable: the host name stays.
     const bare = await share(token, { url: ['https://www.quiet.example.org/x'] });
     expect([bare.status, bare.body.title]).toEqual([201, 'quiet.example.org']);
+    await app.settle();
+    expect((await a.snapshot()).items.find((i) => i.url === 'https://www.quiet.example.org/x')!.title).toBe('quiet.example.org');
     // An app shares a sentence: the address without the full stop after it, the words around it.
     const sentence = await share(token, '看看这个 - 好文章推荐 https://blog.example.org/post?id=7。', 'text/plain');
     expect([sentence.status, sentence.body.url, sentence.body.title]).toEqual([201, 'https://blog.example.org/post?id=7', '看看这个 - 好文章推荐']);
     const form = await share(token, new URLSearchParams({ url: 'https://form.example.org/', title: '表单' }).toString(), 'application/x-www-form-urlencoded');
     expect([form.status, form.body.title]).toEqual([201, '表单']);
-    // The given title wins: no fetch for those.
+    // The given title wins: no fetch for those, no 「稍后补上」.
     expect(fetched).toEqual(['https://news.example.org/p/1', 'https://www.quiet.example.org/x']);
+    expect([form.body.titlePending, form.body.message]).toEqual([undefined, '已收藏「表单」到「未分组」']);
     const none = await share(token, { input: '没有链接的一段话' });
     expect([none.status, none.body.code]).toEqual([422, 'NO_URL']);
     expect(none.body.message).toContain('分享');
@@ -173,5 +182,106 @@ describe.each(DIALECTS)('v0.5 收藏到 Nexus（%s）', (dialect) => {
     expect((await a.req('PATCH', `/api/devices/${grant.device.id}`, { folderId: 'nope' })).status).toBe(400);
     expect((await a.req('PATCH', `/api/devices/${grant.device.id}`, { folderId: null })).status).toBe(200);
     expect((await share(grant.token, { url: 'https://none.example.org/', title: 'N' })).body.group).toBe('未分组');
+  });
+  it('v0.5.1 没有标题（缺少、空字符串、只有空格）：先用域名保存并立即回答，不等网页；随后换成网页标题，走正常同步', async () => {
+    const { app, as, share, fetched } = await setup(dialect, 50);
+    const a = await as(`qs-later-${dialect}`);
+    const token = ((await a.grant({ folderId: 'work' })).body as unknown as ShortcutGrant).token;
+    // The page answers only when we say so: the save must not wait for it.
+    let release!: (title: string | null) => void;
+    pages['https://slow.example.org/a'] = () => new Promise((ok) => (release = ok));
+    const snap = await a.snapshot();
+    const before = ((await a.req('GET', '/api/config')).body as { revision: number }).revision;
+    const saved = await share(token, { url: 'https://slow.example.org/a' });
+    expect(saved.status).toBe(201);
+    expect(saved.body).toMatchObject({ result: 'created', title: 'slow.example.org', group: '工作', titlePending: true, message: '已收藏「slow.example.org」到「工作」，网页标题稍后自动补上' });
+    expect(fetched).toEqual(['https://slow.example.org/a']);
+    const item = (await a.snapshot()).items.find((i) => i.url === 'https://slow.example.org/a')!;
+    expect([item.title, item.version, item.folderId]).toEqual(['slow.example.org', 1, 'work']);
+    // Shared again while the title is still being read: 「已经收藏过」 at once, nothing fetched again.
+    const again = await share(token, { url: 'https://slow.example.org/a' });
+    expect([again.status, again.body.result, again.body.titlePending]).toEqual([200, 'exists', undefined]);
+    expect(fetched).toHaveLength(1);
+    release('  慢慢读到的\n 标题 ');
+    await app.settle();
+    const after = (await a.snapshot()).items.find((i) => i.id === item.id)!;
+    expect([after.title, after.version, after.folderId]).toEqual(['慢慢读到的 标题', 2, 'work']);
+    // A normal change: the account revision moved and the change feed has it (other devices sync it).
+    expect(((await a.req('GET', '/api/config')).body as { revision: number }).revision).toBeGreaterThan(before + 1);
+    const changes = ((await a.req('GET', `/api/v2/changes?cursor=${encodeURIComponent(snap.cursor)}`)).body as unknown as ChangesResponse).changes.filter((c) => c.id === item.id);
+    expect(changes.map((c) => [c.action, c.version])).toEqual([
+      ['upsert', 1],
+      ['upsert', 2],
+    ]);
+    expect(changes.at(-1)!.item?.title).toBe('慢慢读到的 标题');
+
+    // An empty title and one of spaces are the same as none.
+    titles['https://empty.example.org/'] = '空标题的网页';
+    titles['https://spaces.example.org/'] = '空格标题的网页';
+    for (const [url, body] of [
+      ['https://empty.example.org/', { url: 'https://empty.example.org/', title: '' }],
+      ['https://spaces.example.org/', { url: 'https://spaces.example.org/', title: '   ' }],
+    ] as const) {
+      const res = await share(token, body);
+      expect([res.status, res.body.titlePending, res.body.title]).toEqual([201, true, new URL(url).hostname]);
+    }
+    await app.settle();
+    const titlesNow = Object.fromEntries((await a.snapshot()).items.map((i) => [i.url, i.title]));
+    expect([titlesNow['https://empty.example.org/'], titlesNow['https://spaces.example.org/']]).toEqual(['空标题的网页', '空格标题的网页']);
+  });
+
+  it('v0.5.1 读不到标题（不可达、超时、拒绝、出错）：收藏照常，保留域名，不改版本', async () => {
+    const { app, as, share } = await setup(dialect, 50);
+    const a = await as(`qs-fail-${dialect}`);
+    const token = ((await a.grant()).body as unknown as ShortcutGrant).token;
+    // What the fetcher gives for an unreachable host, a timeout or a 403 is null; it may also throw.
+    pages['https://down.example.org/'] = async () => null;
+    pages['https://throws.example.org/'] = async () => {
+      throw new Error('ECONNRESET');
+    };
+    pages['https://same.example.org/'] = async () => 'same.example.org';
+    for (const url of ['https://down.example.org/', 'https://throws.example.org/', 'https://same.example.org/']) {
+      const res = await share(token, { url });
+      expect([url, res.status, res.body.title]).toEqual([url, 201, new URL(url).hostname]);
+    }
+    const revision = ((await a.req('GET', '/api/config')).body as { revision: number }).revision;
+    await app.settle();
+    for (const i of (await a.snapshot()).items) expect([i.url, i.title, i.version]).toEqual([i.url, new URL(i.url).hostname, 1]);
+    // Nothing changed afterwards: no new revision for 「no title found」.
+    expect(((await a.req('GET', '/api/config')).body as { revision: number }).revision).toBe(revision);
+  });
+
+  it('v0.5.1 后台读到标题之前，标题被手动改过或收藏被删除：都不覆盖', async () => {
+    const { app, as, share } = await setup(dialect, 50);
+    const a = await as(`qs-race-${dialect}`);
+    const token = ((await a.grant()).body as unknown as ShortcutGrant).token;
+    const urls = ['https://edited.example.org/', 'https://renamed-back.example.org/', 'https://deleted.example.org/', 'https://moved.example.org/'];
+    const waiting: Record<string, (t: string) => void> = {};
+    for (const url of urls) pages[url] = () => new Promise((ok) => (waiting[url] = ok));
+    const ids: Record<string, string> = {};
+    for (const url of urls) {
+      expect((await share(token, { url })).status).toBe(201);
+      ids[url] = (await a.snapshot()).items.find((i) => i.url === url)!.id;
+    }
+    // Edited on another device in the meantime.
+    expect((await a.req('PATCH', `/api/v2/items/${ids['https://edited.example.org/']}`, { opId: 'op-qs-race-edit', baseVersion: 1, patch: { title: '我改的标题' } })).status).toBe(200);
+    // Edited, then set back to the host name by hand: still someone's choice, not ours to replace.
+    expect((await a.req('PATCH', `/api/v2/items/${ids['https://renamed-back.example.org/']}`, { opId: 'op-qs-race-back-1', baseVersion: 1, patch: { title: '临时' } })).status).toBe(200);
+    expect((await a.req('PATCH', `/api/v2/items/${ids['https://renamed-back.example.org/']}`, { opId: 'op-qs-race-back-2', baseVersion: 2, patch: { title: 'renamed-back.example.org' } })).status).toBe(200);
+    // Deleted.
+    expect((await a.req('DELETE', `/api/v2/items/${ids['https://deleted.example.org/']}?opId=op-qs-race-del&baseVersion=1`)).status).toBe(200);
+    // Only moved to another group: the title was not touched, so the page's title still comes in.
+    expect((await a.req('PATCH', `/api/v2/items/${ids['https://moved.example.org/']}`, { opId: 'op-qs-race-move', baseVersion: 1, patch: { folderId: 'life' } })).status).toBe(200);
+    // Every page is being read by now (the reads started right after each answer).
+    await vi.waitFor(() => expect(Object.keys(waiting).sort()).toEqual([...urls].sort()));
+    for (const [url, done] of Object.entries(waiting)) done(`网页标题 ${new URL(url).hostname}`);
+    await app.settle();
+    const now = Object.fromEntries((await a.snapshot()).items.map((i) => [i.url, i]));
+    expect(now['https://edited.example.org/']!.title).toBe('我改的标题');
+    expect(now['https://renamed-back.example.org/']!.title).toBe('renamed-back.example.org');
+    expect(now['https://deleted.example.org/']).toBeUndefined();
+    const gone = await app.db.get<{ title: string; deleted_at: number | null }>('select title, deleted_at from items where id = ?', [ids['https://deleted.example.org/']!]);
+    expect([gone?.title, gone?.deleted_at !== null]).toEqual(['deleted.example.org', true]);
+    expect([now['https://moved.example.org/']!.title, now['https://moved.example.org/']!.folderId]).toEqual(['网页标题 moved.example.org', 'life']);
   });
 });

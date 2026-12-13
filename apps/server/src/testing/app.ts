@@ -27,6 +27,7 @@ import { WallpaperStore } from '../wallpapers/store';
 import { DEFAULT_LIMITS as DEFAULT_LIMITS_FOR_TESTS, RateLimiter, type BucketSpec, type LimitKind } from '../http/limits';
 import { DEFAULT_QUOTAS, Quota, type AccountQuotas } from '../quota';
 import type { FakeIdp } from './fake-idp';
+import { Background } from '../http/background';
 
 export const PASSWORD = 'correct horse battery';
 export const PUBLIC_URL = 'https://home.example.test';
@@ -39,6 +40,8 @@ export interface TestApp {
   dir: string;
   mail: LogProvider;
   clock: { now: number };
+  /** v0.5.1: waits for work started after an answer (the title of a quick save). */
+  settle(): Promise<void>;
   close(): Promise<void>;
   /** The legacy administrator's way in (old access password). Returns the cookie header value. */
   loginLegacy(): Promise<string>;
@@ -143,6 +146,7 @@ export async function buildTestApp(
     sources: { gallery: new Gallery(wallpapers, commons, join(dir, 'previews'), []), daily: new Daily(wallpapers, commons, join(dir, 'daily-cache')), unsplash: new Unsplash(null, wallpapers), importPolicy: { allowPrivate: false, allowLoopback: false }, ...(opts.importFetch ? { importFetch: opts.importFetch } : {}) },
     mail: new Outbox(db, mail, { from: 'Nexus <no-reply@mail.example.test>', replyTo: null }, now),
     pageTitle: opts.pageTitle ?? (async () => null),
+    background: new Background(),
     ...(opts.downloads ? { downloads: opts.downloads } : {}),
     now,
   };
@@ -150,12 +154,15 @@ export async function buildTestApp(
   const t: TestApp = {
     app,
     deps,
+    settle: () => deps.background!.settle(),
     db,
     dir,
     mail,
     clock,
     async close() {
       health.stop();
+      // A test that did not wait: let its background work end before the database goes away.
+      await deps.background!.settle(10_000);
       await db.close();
       rmSync(dir, { recursive: true, force: true });
     },

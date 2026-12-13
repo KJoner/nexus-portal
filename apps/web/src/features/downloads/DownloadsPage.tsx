@@ -268,7 +268,7 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
       version={`快捷指令 ${SHORTCUT_VERSION} · 使用系统自带的「快捷指令」App`}
       intro="在 Safari、Chrome、Edge 或任何能分享网址的 App 里，点「分享」→「收藏到 Nexus」，网页就保存到你的 Nexus 收藏。不用打开 Nexus，也不用重新登录。"
       features={[
-        '自动带上网址和标题；App 没有给标题时，由 Nexus 服务器读取网页标题',
+        '自动带上网址和标题；App 没有给标题时先用域名保存、马上显示结果，网页标题随后自动补上（你改过的标题不会被覆盖）',
         '保存到你选定的分组；已经收藏过的网址不会重复保存，会告诉你它在哪个分组',
         '屏幕上直接显示结果，例如「已收藏「标题」到「工作」」',
         '网页版、浏览器扩展和其他设备随后同步看到新收藏',
@@ -306,14 +306,14 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
           <li>打开「快捷指令」App，点右上角「+」新建，把名称改为「收藏到 Nexus」。</li>
           <li>点底部的 ⓘ（详细信息），打开「在共享表单中显示」。回到编辑页，把顶部「接收…输入」里的类型改为只接收「URL」「Safari 网页」和「文本」。</li>
           <li>
-            添加操作「获取 URL 的内容」：网址填 <Code>{endpoint}</Code>；展开后方法选「POST」；「头部」添加一项，键 <Code>Authorization</Code>，值 <Code>Bearer 你的授权码</Code>（Bearer 后面有一个空格）；「请求体」选「JSON」，添加两个文本字段：<Code>url</Code> 的值选变量「快捷指令输入」，<Code>title</Code> 的值也选「快捷指令输入」，再点这个变量把它改为「名称」。
+            添加操作「获取 URL 的内容」：网址填 <Code>{endpoint}</Code>；展开后方法选「POST」；「头部」添加一项，键 <Code>Authorization</Code>，值 <Code>Bearer 你的授权码</Code>（Bearer 后面有一个空格）；「请求体」选「JSON」，添加文本字段 <Code>url</Code>，值选变量「快捷指令输入」。可以再加一个文本字段 <Code>title</Code>，值也选「快捷指令输入」，再点这个变量把它改为「名称」；不加也可以，Nexus 会先用域名保存，随后自动换成网页标题。
           </li>
           <li>
             添加操作「获取词典值」：获取 <Code>message</Code> 的值，词典选上一步的「URL 的内容」。
           </li>
           <li>添加操作「显示通知」，内容选「词典值」。完成。</li>
         </ol>
-        <p className="m-0 text-[12.5px] leading-[1.6] text-ink/52">保存失败（授权码被撤销、网络不通）时，通知里同样会说明原因和怎么做。界面名称以 iOS 18 中文界面为准，其他版本可能略有不同。</p>
+        <p className="m-0 text-[12.5px] leading-[1.6] text-ink/52">保存失败（例如授权码被撤销）时，通知里同样会说明原因和怎么做。如果 iOS 提示「网络连接已中断」或「请求超时」，说明这次请求没有送到 Nexus（常见于网络切换、代理或 VPN 不稳定）：换个网络或稍后重新分享即可，同一个网址不会重复保存。界面名称可能因 iOS 版本略有不同。</p>
       </details>
       <p className="m-0 text-[12.5px] leading-[1.65] text-ink/52">管理：在 Nexus「设置 › 账号与同步 › iOS 快捷指令」里查看每个授权码最近的使用时间、改保存到的分组，或撤销。换手机或丢了手机，撤销旧的再生成一个新的即可。</p>
     </ClientCard>
