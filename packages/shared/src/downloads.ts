@@ -13,10 +13,17 @@ export const EXTENSION_RELEASES_URL = `${NEXUS_REPO_URL}/releases?q=ext-v&expand
 export const extensionReleaseUrl = (version: string) => `${NEXUS_REPO_URL}/releases/tag/ext-v${version}`;
 
 /**
- * The 「收藏到 Nexus」 快捷指令 as documented here (its steps, what it sends): 1.0 sends
- * {url, title} as JSON to POST /api/v2/quick-save and shows the answer's `message`.
+ * The 「收藏到 Nexus」 快捷指令 as documented here (its steps, what it sends): 1.0 — the iCloud one
+ * published 2026-12-13 (made and tested on iOS 27.2) — asks for the server address and the
+ * authorization at import, sends only {url} as JSON to POST /api/v2/quick-save (the server reads
+ * the page title) and shows the answer's `message`. A hand-made one may still send a `title`.
  */
 export const SHORTCUT_VERSION = '1.0';
+/**
+ * The name the published iCloud 快捷指令 carries (what the share sheet lists after adding it from
+ * NEXUS_SHORTCUT_URL). The feature itself is 「收藏到 Nexus」, like the extension's button.
+ */
+export const SHORTCUT_NAME = '收藏至 Nexus';
 export const QUICK_SAVE_PATH = '/api/v2/quick-save';
 
 export type DownloadBrowser = 'chrome' | 'edge';

@@ -21,7 +21,7 @@ bash ~/nexus/deploy.sh               # 以后：在任意目录执行都会找�
 | 命令 | 作用 |
 | --- | --- |
 | `bash deploy.sh` | 没有部署就安装，已有部署就更新到最新正式版本；版本相同且服务健康时不做任何改动 |
-| `--version 0.6.0` | 安装或更新到指定版本（不能低于当前版本，回滚请用 `--restore`） |
+| `--version 0.6.1` | 安装或更新到指定版本（不能低于当前版本，回滚请用 `--restore`） |
 | `--install-dir DIR` | 指定部署目录。默认依次识别：正在运行的 Nexus 容器所在目录 → 当前目录 → `~/nexus`（root 为 `/opt/nexus`） |
 | `--backup` / `--list-backups` | 立即备份 / 列出备份 |
 | `--verify-backup [名称]` | 在隔离的临时容器中还原并启动备份，确认它真的可以恢复 |
@@ -60,7 +60,7 @@ bash ~/nexus/deploy.sh               # 以后：在任意目录执行都会找�
 mkdir -p ~/nexus && cd ~/nexus
 curl -fsSLO https://raw.githubusercontent.com/KJoner/nexus-portal/main/compose.yaml
 curl -fsSL https://raw.githubusercontent.com/KJoner/nexus-portal/main/.env.example -o .env && chmod 600 .env
-docker run --rm -i --entrypoint node kjoner/nexus-portal:0.6.0 server/cli.mjs hash-password   # 输入密码后按 Ctrl+D，得到哈希
+docker run --rm -i --entrypoint node kjoner/nexus-portal:0.6.1 server/cli.mjs hash-password   # 输入密码后按 Ctrl+D，得到哈希
 nano .env               # 填 NEXUS_PASSWORD_HASH='上一步的哈希'（单引号）、NEXUS_SECRET（openssl rand -base64 32）、NEXUS_VERSION
 docker compose up -d
 docker compose ps       # STATUS 显示 healthy 即可
@@ -74,7 +74,7 @@ docker compose ps       # STATUS 显示 healthy 即可
 
 | 标签 | 含义 |
 | --- | --- |
-| `0.6.0` | 固定版本，生产环境推荐写这个 |
+| `0.6.1` | 固定版本，生产环境推荐写这个 |
 | `0.5` | 0.5.x 的最新补丁版本 |
 | `latest` | 最新的**稳定**版本；预发布版本不会覆盖它 |
 | `0.2.0-rc.1` | 预发布版本，只有这一个标签 |
@@ -87,10 +87,10 @@ docker compose ps       # STATUS 显示 healthy 即可
 查看正在运行的版本：
 
 ```bash
-docker compose logs nexus | head -1          # [nexus] 0.6.0 已启动 …
-docker image inspect kjoner/nexus-portal:0.6.0 \
+docker compose logs nexus | head -1          # [nexus] 0.6.1 已启动 …
+docker image inspect kjoner/nexus-portal:0.6.1 \
   --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'   # 对应的 Git 提交
-docker buildx imagetools inspect kjoner/nexus-portal:0.6.0                 # 包含的架构
+docker buildx imagetools inspect kjoner/nexus-portal:0.6.1                 # 包含的架构
 ```
 
 ## 目录
@@ -216,6 +216,14 @@ git push origin v0.2.0
 - **镜像**：Docker Hub 上有 `X.Y.Z`、`X.Y`、`latest` 三个标签，指向同一个 digest，并包含 amd64 和 arm64。
 - **Release**：GitHub 上出现对应的 Release，并标为 Latest。
 
+**改了扩展或它共用的代码时，先发扩展再发镜像**：
+- 镜像里的扩展安装包必须与已发布的同版本 `ext-vX.Y.Z` 逐字节相同，发布工作流会检查这一点，不一致就停下。
+- 所以要先提升 `apps/chrome-extension/package.json` 的版本，推 `ext-vX.Y.Z` 并等它发布完成，再推 `vX.Y.Z`。
+
+**部署后检查**（每次升级都做）：
+- 启动日志「下载中心」一行写着扩展版本和快捷指令链接。如果写的是「未设置 NEXUS_SHORTCUT_URL」，说明 `.env` 或 compose 文件丢了这个变量，见 [docs/ios-shortcut.md](docs/ios-shortcut.md#23-部署者配置-icloud-链接并在升级后保留)。
+- `curl -s https://你的门户/api/v2/downloads` 返回的扩展版本和 `shortcut.installUrl` 是预期的值。
+
 - **预发布版本**：用 `v0.2.0-rc.1` 这样的标签。只会推送 `0.2.0-rc.1` 一个标签，GitHub 上标为 Pre-release，不会更新 `latest`。
 - **发布失败**：
   - 如果失败发生在推送镜像之前（例如 Secret 没配好），修好配置后在 Actions 页面点 **Re-run failed jobs** 即可。
@@ -228,12 +236,14 @@ git push origin v0.2.0
 ```bash
 cd ~/nexus
 # 先备份数据卷（见下方「备份」）
-sed -i 's/^NEXUS_VERSION=.*/NEXUS_VERSION=0.6.0/' .env
+sed -i 's/^NEXUS_VERSION=.*/NEXUS_VERSION=0.6.1/' .env
 docker compose pull
 docker compose up -d
 docker compose ps                      # healthy
-docker compose logs --tail 20 nexus    # 第一行会显示「[nexus] 0.6.0 已启动」
+docker compose logs --tail 20 nexus    # 第一行会显示「[nexus] 0.6.1 已启动」；「下载中心」一行显示快捷指令链接
 ```
+
+升级只改 `NEXUS_VERSION`，`.env` 里的其他内容（例如 `NEXUS_SHORTCUT_URL`）原样保留：不要用 `.env.example` 覆盖它。
 
 数据库迁移会在启动时自动执行。浏览器端的 Service Worker 会在下次打开页面时自动更新。
 
@@ -335,7 +345,7 @@ docker compose up -d
 | `NEXUS_HEALTH_ALLOW_LOOPBACK` | 是否允许访问回环地址，默认 `false` |
 | `NEXUS_UNSPLASH_ACCESS_KEY` | 可选。填写后，外观设置中出现 Unsplash 壁纸来源；Key 只在服务器使用，每个部署需自行申请 |
 | `NEXUS_LITESYNC_URL` | 可选（v0.4）。本部署的 LiteSync 地址（https）。设置后应用目录里才出现 LiteSync，用户自己选择是否添加，任何人都不会被自动固定 |
-| `NEXUS_SHORTCUT_URL` | 可选（v0.5）。「收藏到 Nexus」快捷指令的 iCloud 分享链接（`https://www.icloud.com/shortcuts/…`，制作方法见 [docs/ios-shortcut.md](docs/ios-shortcut.md#23-部署者制作-icloud-链接一次)）。未设置时下载中心显示手动创建步骤 |
+| `NEXUS_SHORTCUT_URL` | 可选（v0.5）。「收藏到 Nexus」快捷指令的 iCloud 分享链接。项目提供的链接是 `https://www.icloud.com/shortcuts/ed5bb3bfede94167be7994d8176a2359`，添加时询问服务器地址和授权码，可以直接用（见 [docs/ios-shortcut.md](docs/ios-shortcut.md#23-部署者配置-icloud-链接并在升级后保留)）。未设置时下载中心显示手动创建步骤；启动日志的「下载中心」一行会写明有没有设置 |
 | `NEXUS_DOWNLOADS_DIR` | v0.5。下载中心提供的安装包目录（含 `manifest.json`）；镜像中已设为 `/app/downloads`，一般不用改。未设置或目录无效时，下载中心改为链接到 GitHub Releases |
 | `NEXUS_PUBLIC_URL` | v0.4 起服务端也读取：统一身份的回调地址（`/auth/callback`）、退出后的回跳地址由它生成；配置了统一身份时必填，生产环境必须 https |
 | `NEXUS_DATABASE_URL` | 可选（v0.4）。PostgreSQL 连接串；未设置时使用数据目录里的 SQLite。从 SQLite 迁移见 [`docs/deploy.md`](docs/deploy.md#8-迁移到-postgresql公开部署) |

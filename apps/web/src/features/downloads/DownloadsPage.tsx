@@ -1,4 +1,4 @@
-import { EXTENSION_RELEASES_URL, QUICK_SAVE_PATH, SHORTCUT_VERSION, type DownloadBrowser, type DownloadsResponse, type ShortcutGrant } from '@nexus/shared';
+import { EXTENSION_RELEASES_URL, QUICK_SAVE_PATH, SHORTCUT_NAME, SHORTCUT_VERSION, type DownloadBrowser, type DownloadsResponse, type ShortcutGrant } from '@nexus/shared';
 import { ArrowLeft, Check, ChevronLeft, Copy, Download, ExternalLink, LogIn, Puzzle, Share, Smartphone } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -268,7 +268,7 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
       version={`快捷指令 ${SHORTCUT_VERSION} · 使用系统自带的「快捷指令」App`}
       intro="在 Safari、Chrome、Edge 或任何能分享网址的 App 里，点「分享」→「收藏到 Nexus」，网页就保存到你的 Nexus 收藏。不用打开 Nexus，也不用重新登录。"
       features={[
-        '自动带上网址和标题；App 没有给标题时先用域名保存、马上显示结果，网页标题随后自动补上（你改过的标题不会被覆盖）',
+        '只发送网址，网页标题由 Nexus 自动获取：先用域名保存、马上显示结果，标题随后补上（你改过的标题不会被覆盖）',
         '保存到你选定的分组；已经收藏过的网址不会重复保存，会告诉你它在哪个分组',
         '屏幕上直接显示结果，例如「已收藏「标题」到「工作」」',
         '网页版、浏览器扩展和其他设备随后同步看到新收藏',
@@ -285,7 +285,9 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
         <Step>
           {installUrl ? (
             <div className="flex flex-col gap-2.5">
-              <span>{apple ? '点下面的按钮，在「快捷指令」App 中添加。' : '在 iPhone 或 iPad 上打开本页，点下面的按钮添加。'}添加时会依次询问「Nexus 地址」和「授权码」：粘贴上一步复制的内容。</span>
+              <span>
+                {apple ? '点下面的按钮，在「快捷指令」App 中添加。' : '在 iPhone 或 iPad 上打开本页，点下面的按钮添加。'}添加时会问两个问题：服务器地址填 <Code>{location.origin}</Code>（结尾不要带 /），授权码粘贴上一步生成的 <Code>nxd_…</Code>。输入框里预先显示的 <Code>https://home.example.com</Code> 和 <Code>nxd_</Code> 只是示例，要换成你自己的。
+              </span>
               <a href={installUrl} target="_blank" rel="noopener noreferrer" className={cn(primaryLink, 'self-start')}>
                 <Download className="size-4" />
                 添加「收藏到 Nexus」快捷指令
@@ -297,7 +299,7 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
           )}
         </Step>
         <Step>
-          打开任意网页，点「分享」<Share aria-label="分享图标" className="mx-0.5 inline size-3.5 align-[-2px]" />，在列表里选「收藏到 Nexus」（没看到就滑到列表最后点「编辑操作…」把它加进来）。第一次运行时 iOS 会询问是否允许连接到 <Code>{location.host}</Code>，选「允许」。
+          打开任意网页，点「分享」<Share aria-label="分享图标" className="mx-0.5 inline size-3.5 align-[-2px]" />，在列表里选「{installUrl ? SHORTCUT_NAME : '收藏到 Nexus'}」（没看到就滑到列表最后点「编辑操作…」把它加进来）。第一次运行时 iOS 会询问是否允许连接到 <Code>{location.host}</Code>，选「允许」。
         </Step>
       </Steps>
       <details open={!installUrl} className="rounded-2xl bg-ink/[0.035] px-4 py-3">
@@ -306,7 +308,7 @@ function ShortcutCard({ info, apple }: { info: DownloadsResponse | 'failed' | nu
           <li>打开「快捷指令」App，点右上角「+」新建，把名称改为「收藏到 Nexus」。</li>
           <li>点底部的 ⓘ（详细信息），打开「在共享表单中显示」。回到编辑页，把顶部「接收…输入」里的类型改为只接收「URL」「Safari 网页」和「文本」。</li>
           <li>
-            添加操作「获取 URL 的内容」：网址填 <Code>{endpoint}</Code>；展开后方法选「POST」；「头部」添加一项，键 <Code>Authorization</Code>，值 <Code>Bearer 你的授权码</Code>（Bearer 后面有一个空格）；「请求体」选「JSON」，添加文本字段 <Code>url</Code>，值选变量「快捷指令输入」。可以再加一个文本字段 <Code>title</Code>，值也选「快捷指令输入」，再点这个变量把它改为「名称」；不加也可以，Nexus 会先用域名保存，随后自动换成网页标题。
+            添加操作「获取 URL 的内容」：网址填 <Code>{endpoint}</Code>；展开后方法选「POST」；「头部」添加一项，键 <Code>Authorization</Code>，值 <Code>Bearer 你的授权码</Code>（Bearer 后面有一个空格）；「请求体」选「JSON」，添加文本字段 <Code>url</Code>，值选变量「快捷指令输入」。只传网址就够了：网页标题由 Nexus 获取，先用域名保存，随后自动换成网页标题。
           </li>
           <li>
             添加操作「获取词典值」：获取 <Code>message</Code> 的值，词典选上一步的「URL 的内容」。

@@ -64,7 +64,9 @@ await check('下载中心: the extension packages of this build', async () => {
   }
   const other = await fetch(`${base}/downloads/..%2Fserver%2Findex.mjs`);
   expect(other.status === 404, `unlisted file: HTTP ${other.status}`);
-  return `扩展 ${info.extension.version}`;
+  // The 快捷指令 link set for the container (NEXUS_SHORTCUT_URL) is what the page offers.
+  if (process.env.SMOKE_SHORTCUT_URL) expect(info.shortcut?.installUrl === process.env.SMOKE_SHORTCUT_URL, `shortcut: ${JSON.stringify(info.shortcut)}`);
+  return `扩展 ${info.extension.version}${info.shortcut?.installUrl ? '，快捷指令链接' : ''}`;
 });
 
 await check('config needs a session', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { buildTestApp } from '../testing/app';
-import { loadDownloads } from './downloads';
+import { downloadsLog, loadDownloads } from './downloads';
 
 /** v0.5 下载中心: what the image ships, checked at start-up; served signed out, nothing else. */
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -38,6 +38,17 @@ describe('下载中心', () => {
     expect(none.info).toEqual({ extension: null, releasesUrl: 'https://github.com/KJoner/nexus-portal/releases?q=ext-v&expanded=true', shortcut: { version: '1.0', installUrl: null } });
     // A manifest naming a file outside the folder is refused as a whole.
     expect(loadDownloads(folder({}, { extension: { version: '0.2.0', files: [{ ...entry('chrome', chrome), name: '../x.zip' }] } }), null).problems[0]).toContain('manifest.json');
+  });
+
+  it('the start-up log says what is offered — a lost NEXUS_SHORTCUT_URL shows at once — and what was wrong', () => {
+    const full = loadDownloads(folder({ 'nexus-portal-chrome-v0.2.0.zip': chrome, 'nexus-portal-edge-v0.2.0.zip': edge }, { extension: { version: '0.2.0', files: [entry('chrome', chrome), entry('edge', edge)] } }), 'https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef');
+    expect(downloadsLog(full)).toEqual({ info: ['下载中心：浏览器扩展 0.2.0（chrome、edge）；iOS 快捷指令：https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef'], warn: [] });
+    const bare = loadDownloads(folder({ 'nexus-portal-chrome-v0.2.0.zip': chrome }, { extension: { version: '0.2.0', files: [entry('chrome', chrome), entry('edge', edge)] } }), null);
+    expect(downloadsLog(bare)).toEqual({
+      info: ['下载中心：浏览器扩展 0.2.0（chrome）；iOS 快捷指令：未设置 NEXUS_SHORTCUT_URL，只显示手动创建步骤'],
+      warn: ['下载中心：缺少 nexus-portal-edge-v0.2.0.zip'],
+    });
+    expect(downloadsLog(loadDownloads(null, null)).info[0]).toContain('镜像里没有安装包');
   });
 
   it('GET /api/v2/downloads and /downloads/<name> work signed out; only listed names are served', async () => {

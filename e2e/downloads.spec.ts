@@ -53,7 +53,8 @@ test('signed in: 下载中心 from the home page, a 授权码 into 工作; the s
   const shortcut = page.getByRole('region', { name: /收藏到 Nexus · iOS 快捷指令/ });
   await shortcut.getByRole('combobox', { name: '收藏保存到' }).selectOption({ label: '工作' });
   await shortcut.getByRole('button', { name: '生成授权码' }).click();
-  const token = (await shortcut.locator('code').filter({ hasText: /^nxd_/ }).textContent())!;
+  // The generated one, not the tutorial's samples (nxd_… / nxd_) shown with an iCloud link.
+  const token = (await shortcut.locator('code').filter({ hasText: /^nxd_[A-Za-z0-9_-]{43}$/ }).textContent())!;
   expect(token).toMatch(/^nxd_[A-Za-z0-9_-]{43}$/);
   await expect(shortcut.getByText(/授权码只显示这一次/)).toBeVisible();
 

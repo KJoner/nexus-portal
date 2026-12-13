@@ -53,3 +53,15 @@ export function loadDownloads(dir: string | null, shortcutUrl: string | null): D
     problems,
   };
 }
+
+/**
+ * The start-up log lines of 下载中心: what this deployment offers, and what was wrong with the folder.
+ * Read after every deployment — an upgrade that lost NEXUS_SHORTCUT_URL (a compose file or .env
+ * without it) shows here at once instead of as a missing button on the page.
+ */
+export function downloadsLog(d: Downloads): { info: string[]; warn: string[] } {
+  const ext = d.info.extension;
+  const extension = ext ? `浏览器扩展 ${ext.version}（${ext.files.map((f) => f.browser).join('、')}）` : '浏览器扩展：镜像里没有安装包，链接到 GitHub Releases';
+  const shortcut = d.info.shortcut.installUrl ? `iOS 快捷指令：${d.info.shortcut.installUrl}` : 'iOS 快捷指令：未设置 NEXUS_SHORTCUT_URL，只显示手动创建步骤';
+  return { info: [`下载中心：${extension}；${shortcut}`], warn: d.problems.map((p) => `下载中心：${p}`) };
+}

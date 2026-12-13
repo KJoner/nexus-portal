@@ -23,6 +23,7 @@ import { Commons, Daily, Gallery, Unsplash } from './wallpapers/sources';
 import { WallpaperStore } from './wallpapers/store';
 import { DEFAULT_QUOTAS, Quota } from './quota';
 import { Background } from './http/background';
+import { downloadsLog, loadDownloads } from './downloads/downloads';
 
 async function main() {
   const env = readEnv();
@@ -82,6 +83,8 @@ async function main() {
   revocations.start();
   const identity = oidc && env.identityStatus ? new IdentityStatus({ oidc, adminUrl: env.identityStatus.adminUrl, users, revocations }) : null;
   const background = new Background();
+  // 下载中心: read and checked once, here, so the start-up log can say what it offers.
+  const downloads = loadDownloads(env.downloadsDir ?? null, env.shortcutUrl ?? null);
   const app = createApp({
     env,
     repo,
@@ -103,6 +106,7 @@ async function main() {
     sources,
     mail,
     background,
+    downloads,
   });
   const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port }, (info) => {
     const version = process.env.NEXUS_VERSION ? ` ${process.env.NEXUS_VERSION}` : '';
@@ -120,6 +124,9 @@ async function main() {
       if (identity) console.log(`[nexus] 中心停用检查：已开启（${new URL(env.identityStatus!.adminUrl).host}；每个账号 60 秒查一次，身份服务不可达时宽限 15 分钟）`);
       else console.warn('[nexus] 中心停用检查未配置（NEXUS_IDENTITY_STATUS_CHECK=on）：账号在账号中心被停用或删除后，Nexus 网页登录最迟 5 分钟内经 refresh 复核结束，已连接的扩展要在 Nexus 中停用账号或退出全部设备才会撤销。开放公众注册前必须配置');
     }
+    const offered = downloadsLog(downloads);
+    for (const line of offered.info) console.log(`[nexus] ${line}`);
+    for (const line of offered.warn) console.warn(`[nexus] ${line}`);
     if (!env.webDist) console.log('[nexus] 未找到前端构建产物，仅提供 API');
   });
 

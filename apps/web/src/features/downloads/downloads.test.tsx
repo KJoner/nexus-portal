@@ -103,6 +103,14 @@ describe('下载中心', () => {
     info = { ...INFO, extension: null, shortcut: { version: '1.0', installUrl: 'https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef' } };
     open(<DownloadsPage />);
     expect(await screen.findByRole('link', { name: /添加「收藏到 Nexus」快捷指令/ })).toHaveAttribute('href', 'https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef');
+    // The two import questions, answered with this server and the authorization; the shortcut's
+    // own sample answers are named so nobody keeps them; in the share sheet it is 「收藏至 Nexus」.
+    const shortcut = screen.getByRole('region', { name: /收藏到 Nexus · iOS 快捷指令/ });
+    expect(within(shortcut).getByText(/添加时会问两个问题/)).toBeInTheDocument();
+    expect(within(shortcut).getAllByText(location.origin).length).toBeGreaterThan(0);
+    expect(within(shortcut).getByText('https://home.example.com')).toBeInTheDocument();
+    expect(within(shortcut).getByText(/在列表里选「收藏至 Nexus」/)).toBeInTheDocument();
+    expect(within(shortcut).getByText(/只发送网址，网页标题由 Nexus 自动获取/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /到 GitHub 下载/ })).toHaveAttribute('href', INFO.releasesUrl);
     expect(screen.getByText('最新版本见 GitHub')).toBeInTheDocument();
   });

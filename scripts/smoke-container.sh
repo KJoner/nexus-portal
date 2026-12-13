@@ -6,6 +6,8 @@ IMAGE="$1"
 NAME="nexus-smoke-$$"
 PORT="${SMOKE_PORT:-18787}"
 export SMOKE_PASSWORD="smoke-password-$$"
+# 下载中心: the 快捷指令 link reaches the page through the environment, as in compose.yaml.
+export SMOKE_SHORTCUT_URL="https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
 
 cleanup() {
   status=$?
@@ -33,10 +35,12 @@ docker run -d --name "$NAME" \
   -v "$NAME-data:/data" \
   -e NEXUS_PASSWORD="$SMOKE_PASSWORD" \
   -e NEXUS_SECRET="smoke-secret-0123456789abcdef" \
+  -e NEXUS_SHORTCUT_URL="$SMOKE_SHORTCUT_URL" \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   "$IMAGE" >/dev/null
 
 wait_healthy
+docker logs "$NAME" 2>&1 | grep -q "iOS 快捷指令：$SMOKE_SHORTCUT_URL" || { echo "start-up log does not show the 快捷指令 link"; exit 1; }
 docker exec "$NAME" id -u | grep -qx 1000 || { echo "container is not running as uid 1000"; exit 1; }
 node scripts/smoke.mjs "http://127.0.0.1:$PORT"
 
