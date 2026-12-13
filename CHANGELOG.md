@@ -3,7 +3,9 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 推送版本标签时，发布工作流会把对应版本的段落写进 GitHub Release 的说明，所以**打标签之前先在这里写好该版本的条目**。
 
-## [Unreleased]
+## [0.6.0] - 2026-12-13
+
+升级会把数据库升到 SQLite 第 13 版 / PostgreSQL 第 7 版（版本栅栏，不改表）：之后回滚到 0.5.x 要先恢复升级前的备份。下载中心提供的浏览器扩展是同时发布的 0.4.0（`ext-v0.4.0`）。已经安装的扩展请升级到 0.4.0。
 
 ### 变更
 
