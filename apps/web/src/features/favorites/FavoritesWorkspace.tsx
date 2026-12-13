@@ -20,7 +20,7 @@ import {
 } from '@dnd-kit/core';
 import { rectSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { groupTree, hostOf, itemUrlKey, MAX_PINS, UNFILED, type Category, type GroupNode, type Item } from '@nexus/shared';
+import { groupTree, hostOf, itemUrlKey, MAX_PINS, serviceOrder, UNFILED, type Category, type GroupNode, type Item } from '@nexus/shared';
 import {
   ArrowDown,
   ArrowUp,
@@ -72,7 +72,7 @@ import { openAddFavorite, openEditFavorite } from './dialog-store';
 import FavoriteDialogs from './FavoriteDialogs';
 import { GroupDialog, type GroupTask } from './GroupDialogs';
 import { ConflictLine, ImportDialog } from './ImportDialog';
-import { asApp, byPosition, canReorder, dropAnchor, groupCounts, inView, isService, matches, parseView, pathLabel, SORT_LABEL, sortItems, treeDropMove, treeDropProblem, treeZone, viewKey, type SortMode, type TreeZone, type View } from './model';
+import { asApp, byPosition, canReorder, dropAnchor, groupCounts, inView, isService, matches, orderOf, parseView, pathLabel, SORT_LABEL, sortItems, treeDropMove, treeDropProblem, treeZone, viewKey, type OrderOf, type SortMode, type TreeZone, type View } from './model';
 import { GroupSelect } from './parts';
 
 /**
@@ -218,7 +218,8 @@ export function FavoritesWorkspace() {
     return sortItems(base, effective.kind === 'trash' ? 'updated' : sort, { pins, categories, view: effective });
   }, [all, live, effective, pinSet, categories, withSub, searching, query, pinyin, sort, pins]);
   const reorder = canReorder(effective, sort, query, withSub);
-  const groupIdOfView = effective.kind === 'group' ? effective.id : effective.kind === 'unfiled' ? UNFILED : null;
+  // v0.5: the order a reorder in this view writes — a group's, the pins', or the services' own.
+  const viewOrder = orderOf(effective);
   const title = searching ? `搜索「${query.trim()}」` : effective.kind === 'group' ? pathLabel(categories, effective.id) : VIEW_LABEL[effective.kind];
   const hasChildren = effective.kind === 'group' && categories.some((c) => (c.parentId ?? null) === effective.id);
   const chosen = shown.filter((i) => selected.has(i.id) && i.deletedAt === null);
@@ -246,15 +247,27 @@ export function FavoritesWorkspace() {
     const r = await libraryApi.restore(i);
     return report(r, `已恢复「${i.title}」到「${pathLabel(categories, (r.ok && r.item?.folderId) || i.folderId)}」`);
   };
-  /** One step inside its group's own order (the anchor is a neighbour; no drag needed). */
+  /**
+   * The order 上移 / 下移 work in for this favorite (v0.5): in 首页快捷方式 the pins, in 服务 the
+   * services' order, anywhere else its group's own — so a step never writes another list's order.
+   */
+  const stepScope = (i: Item): { order: OrderOf; siblings: Item[]; where: string } => {
+    if (effective.kind === 'pinned' && pinSet.has(i.id)) return { order: { kind: 'pins' }, siblings: pins.map((id) => byId[id]).filter((x): x is Item => !!x && x.deletedAt === null), where: '首页' };
+    if (effective.kind === 'services' && isService(i)) return { order: { kind: 'services' }, siblings: serviceOrder(live.filter(isService), categories), where: '服务' };
+    return { order: { kind: 'group', folderId: i.folderId || UNFILED }, siblings: live.filter((x) => (x.folderId || UNFILED) === (i.folderId || UNFILED)).sort(byPosition), where: '分组' };
+  };
+  /** Moves a block in one order right after `afterId` (null: first): the anchor of drag and of 上移 / 下移. */
+  const moveIn = (order: OrderOf, block: Item[], afterId: string | null) =>
+    order.kind === 'pins' ? libraryApi.movePins(block, afterId) : order.kind === 'services' ? libraryApi.moveServices(block, afterId) : libraryApi.moveItems(block, order.folderId, afterId);
+  /** One step inside its list's own order (the anchor is a neighbour; no drag needed). */
   const step = async (i: Item, to: 'up' | 'down' | 'first' | 'last') => {
-    const siblings = live.filter((x) => (x.folderId || UNFILED) === (i.folderId || UNFILED)).sort(byPosition);
+    const { order, siblings } = stepScope(i);
     const k = siblings.findIndex((x) => x.id === i.id);
     const others = siblings.filter((x) => x.id !== i.id);
     const target = to === 'first' ? 0 : to === 'last' ? others.length : to === 'up' ? Math.max(0, k - 1) : Math.min(others.length, k + 1);
     if (target === k) return;
     const afterId = target === 0 ? null : others[target - 1]!.id;
-    report(await libraryApi.moveItems([i], i.folderId || UNFILED, afterId), `已移动「${i.title}」`);
+    report(await moveIn(order, [i], afterId), `已移动「${i.title}」`);
   };
   const moveInto = async (list: Item[], folderId: string) => {
     if (!list.length) return;
@@ -281,7 +294,7 @@ export function FavoritesWorkspace() {
   };
   /** Dropped on a row of the list or the grid: the same anchor as 上移 / 下移 (moveItems afterId). */
   const dropOnRow = (activeId: string, overId: string) => {
-    if (activeId === overId || !groupIdOfView || !reorder) return;
+    if (activeId === overId || !viewOrder || !reorder) return;
     const ids = shown.map((x) => x.id);
     const from = ids.indexOf(activeId);
     const to = ids.indexOf(overId);
@@ -290,8 +303,9 @@ export function FavoritesWorkspace() {
     const set = new Set(moving.map((x) => x.id));
     const afterId = dropAnchor(ids, set, from, to);
     const block = shown.filter((x) => set.has(x.id));
-    // Said out loud as well (a status toast), like the moves from the ⋯ menu.
-    void libraryApi.moveItems(block, groupIdOfView, afterId).then((r) => report(r, block.length === 1 ? `已移动「${block[0]!.title}」` : `已移动 ${block.length} 个收藏`));
+    // Said out loud as well (a status toast), like the moves from the ⋯ menu. In 首页快捷方式 and
+    // 服务 only that list's order changes: never the group, never what is pinned (v0.5).
+    void moveIn(viewOrder, block, afterId).then((r) => report(r, block.length === 1 ? `已移动「${block[0]!.title}」` : `已移动 ${block.length} 个收藏`));
   };
   /** Dropped on a group of the tree (or 未分组): what 移动到分组… does, with the same words. */
   const dropOnGroup = (activeId: string, folderId: string) => {
@@ -302,16 +316,17 @@ export function FavoritesWorkspace() {
 
   const actions = (i: Item): { label: string; icon: LucideIcon; onSelect(): void; disabled?: boolean; danger?: boolean }[] => {
     if (i.deletedAt !== null) return [{ label: '恢复', icon: RotateCcw, onSelect: () => void restore(i) }];
-    const siblings = live.filter((x) => (x.folderId || UNFILED) === (i.folderId || UNFILED)).sort(byPosition);
+    const { siblings, where } = stepScope(i);
     const k = siblings.findIndex((x) => x.id === i.id);
+    const inList = where === '分组' ? '在分组里' : `在${where}`;
     return [
       { label: '编辑', icon: Pencil, onSelect: () => openEditFavorite(i.id) },
       { label: '打开', icon: ArrowUpRight, onSelect: () => openApp(asApp(i), true) },
       pinSet.has(i.id) ? { label: '从首页取消固定', icon: PinOff, onSelect: () => void pinToggle(i) } : { label: '固定到首页', icon: Pin, disabled: !!i.app?.hidden, onSelect: () => void pinToggle(i) },
-      { label: '在分组里上移', icon: ArrowUp, disabled: k <= 0, onSelect: () => void step(i, 'up') },
-      { label: '在分组里下移', icon: ArrowDown, disabled: k < 0 || k >= siblings.length - 1, onSelect: () => void step(i, 'down') },
-      { label: '移到分组最前', icon: ChevronFirst, disabled: k <= 0, onSelect: () => void step(i, 'first') },
-      { label: '移到分组最后', icon: ChevronLast, disabled: k < 0 || k >= siblings.length - 1, onSelect: () => void step(i, 'last') },
+      { label: `${inList}上移`, icon: ArrowUp, disabled: k <= 0, onSelect: () => void step(i, 'up') },
+      { label: `${inList}下移`, icon: ArrowDown, disabled: k < 0 || k >= siblings.length - 1, onSelect: () => void step(i, 'down') },
+      { label: `移到${where}最前`, icon: ChevronFirst, disabled: k <= 0, onSelect: () => void step(i, 'first') },
+      { label: `移到${where}最后`, icon: ChevronLast, disabled: k < 0 || k >= siblings.length - 1, onSelect: () => void step(i, 'last') },
       { label: '移动到分组…', icon: FolderInput, onSelect: () => setMoving([i]) },
       { label: '移到回收站', icon: Trash2, danger: true, onSelect: () => void trashItems([i]) },
     ];
@@ -646,7 +661,7 @@ export function FavoritesWorkspace() {
             )}
             {!compact && <span className="flex-1" />}
             {!compact && effective.kind !== 'trash' && !searching && (
-              <span className="text-[12px] text-ink/46">{reorder ? (canDrag ? '拖动把手排序，或拖到左侧分组；也可用「…」里的上移 / 下移' : '用「…」里的上移 / 下移排序') : sort === 'manual' ? (canDrag ? '进入具体分组可手动排序；拖动名称到左侧分组可移动' : '进入具体分组可手动排序') : '按名称或时间排序只改变显示'}</span>
+              <span className="text-[12px] text-ink/46">{reorder ? (viewOrder?.kind === 'pins' || viewOrder?.kind === 'services' ? (canDrag ? `拖动把手调整${viewOrder.kind === 'pins' ? '首页快捷方式' : '服务'}的顺序（不改变分组）；也可用「…」里的上移 / 下移` : `用「…」里的上移 / 下移调整${viewOrder.kind === 'pins' ? '首页快捷方式' : '服务'}的顺序`) : canDrag ? '拖动把手排序，或拖到左侧分组；也可用「…」里的上移 / 下移' : '用「…」里的上移 / 下移排序') : sort === 'manual' ? (canDrag ? '进入具体分组可手动排序；拖动名称到左侧分组可移动' : '进入具体分组可手动排序') : '按名称或时间排序只改变显示'}</span>
             )}
           </div>
 

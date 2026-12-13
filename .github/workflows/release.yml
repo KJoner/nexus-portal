@@ -123,6 +123,29 @@ jobs:
           cache-from: type=gha,scope=nexus-portal
       - name: Smoke test
         run: sh scripts/smoke-container.sh nexus-portal:release
+      # v0.5 下载中心: the image serves the extension packages built from this commit. The same
+      # commit always gives byte-identical ZIPs (scripts/package.mjs), so a published ext-vX.Y.Z
+      # with other bytes means the extension changed without a new version number.
+      - name: 下载中心的扩展安装包与已发布的 ext-v 版本一致
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          docker run --rm --entrypoint cat nexus-portal:release /app/downloads/manifest.json > downloads.json
+          version=$(node -p "require('./downloads.json').extension.version")
+          mkdir -p published
+          if gh release download "ext-v$version" --dir published --pattern 'nexus-portal-*.zip'; then
+            for entry in $(node -p "require('./downloads.json').extension.files.map((f) => f.name + ':' + f.sha256).join(' ')"); do
+              name=${entry%%:*}
+              want=${entry#*:}
+              if [ ! -f "published/$name" ]; then echo "::warning::ext-v$version 的发布里没有 $name"; continue; fi
+              have=$(sha256sum "published/$name" | cut -d' ' -f1)
+              [ "$have" = "$want" ] || { echo "::error::镜像里的 $name 与已发布的 ext-v$version 不同：扩展代码变了但版本号没变。请先提升 apps/chrome-extension/package.json 的版本，并发布新的 ext-v 标签"; exit 1; }
+            done
+            echo "下载中心：扩展 $version 与已发布的 ext-v$version 逐字节一致" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::还没有发布 ext-v$version：下载中心照常提供镜像里的安装包，但「在 GitHub 查看此版本」的链接要等 ext-v$version 发布后才能打开"
+          fi
 
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:

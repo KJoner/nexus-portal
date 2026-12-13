@@ -89,6 +89,12 @@ export const headers = () =>
  */
 const DEVICE_API = /^\/api\/(pair|sync)\//;
 /**
+ * v0.5 收藏到 Nexus: the iOS 快捷指令 sends its token and nothing else. That path never accepts a
+ * session (app.ts answers 401 without a bearer token before any cookie is read), so there is no
+ * cookie to forge a request with: the client header is not required there.
+ */
+const TOKEN_ONLY = new Set(['/api/v2/quick-save']);
+/**
  * Server-to-server (ADR-019 §2.4, the other product's revocation events): authenticated by an
  * HMAC signature over the raw body, never by a cookie — nothing for a cross-site request to ride on.
  */
@@ -101,7 +107,7 @@ const INTERNAL_API = /^\/api\/internal\//;
  */
 export function csrf(env: Env): MiddlewareHandler {
   return async (c, next) => {
-    if (c.req.method === 'GET' || c.req.method === 'HEAD' || INTERNAL_API.test(c.req.path)) return next();
+    if (c.req.method === 'GET' || c.req.method === 'HEAD' || INTERNAL_API.test(c.req.path) || TOKEN_ONLY.has(c.req.path)) return next();
     if (c.req.header(CLIENT_HEADER) !== '1') return apiError(c, 403, 'csrf', '请求缺少 Nexus 客户端标识');
     const origin = c.req.header('origin');
     // A paired device authenticates with its bearer token, never with cookies: cross-site forgery

@@ -71,6 +71,10 @@ export async function buildTestApp(
     sseRecheckMs?: number;
     /** UI v2 (N3): new accounts start with the starter sites, as in the server (default off here). */
     starterSites?: boolean;
+    /** v0.5 收藏到 Nexus: what reading a page title answers (default: nothing — tests never go online). */
+    pageTitle?: Deps['pageTitle'];
+    /** v0.5 下载中心 (default: no packages, no 快捷指令 link). */
+    downloads?: Deps['downloads'];
   } = {},
 ): Promise<TestApp> {
   const dir = mkdtempSync(join(tmpdir(), 'nexus-app-'));
@@ -138,6 +142,8 @@ export async function buildTestApp(
     linkwarden: new Linkwarden(db, secrets, { allowPrivate: false, allowLoopback: false }, undefined, LEGACY_ADMIN_ID),
     sources: { gallery: new Gallery(wallpapers, commons, join(dir, 'previews'), []), daily: new Daily(wallpapers, commons, join(dir, 'daily-cache')), unsplash: new Unsplash(null, wallpapers), importPolicy: { allowPrivate: false, allowLoopback: false }, ...(opts.importFetch ? { importFetch: opts.importFetch } : {}) },
     mail: new Outbox(db, mail, { from: 'Nexus <no-reply@mail.example.test>', replyTo: null }, now),
+    pageTitle: opts.pageTitle ?? (async () => null),
+    ...(opts.downloads ? { downloads: opts.downloads } : {}),
     now,
   };
   const app = createApp(deps);

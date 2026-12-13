@@ -1,6 +1,7 @@
 // Starts the built server on a throw-away data directory for the e2e run.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
@@ -22,6 +23,26 @@ async function seedDaily() {
 }
 await seedDaily();
 
+/**
+ * v0.5 下载中心: packages as the image ships them (scripts/downloads-manifest.mjs), but synthetic —
+ * a few bytes each, the version of the extension in this commit. The 快捷指令 link is a made-up
+ * iCloud address the tests never open.
+ */
+function seedDownloads() {
+  const folder = join(data, 'downloads');
+  mkdirSync(folder, { recursive: true });
+  const { version } = JSON.parse(readFileSync(join(root, 'apps/chrome-extension/package.json'), 'utf8'));
+  const files = ['chrome', 'edge'].map((browser) => {
+    const name = `nexus-portal-${browser}-v${version}.zip`;
+    const bytes = Buffer.from(`PK e2e ${browser} package`);
+    writeFileSync(join(folder, name), bytes);
+    return { browser, name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  });
+  writeFileSync(join(folder, 'manifest.json'), JSON.stringify({ extension: { version, files } }));
+  return folder;
+}
+const downloads = seedDownloads();
+
 const child = spawn(process.execPath, [join(root, 'apps/server/dist/index.mjs')], {
   stdio: 'inherit',
   env: {
@@ -33,6 +54,8 @@ const child = spawn(process.execPath, [join(root, 'apps/server/dist/index.mjs')]
     NEXUS_WEB_DIST: join(root, 'apps/web/dist'),
     NEXUS_PASSWORD: 'e2e-password',
     NEXUS_SECRET: 'e2e-secret-0123456789',
+    NEXUS_DOWNLOADS_DIR: downloads,
+    NEXUS_SHORTCUT_URL: 'https://www.icloud.com/shortcuts/0e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e',
   },
 });
 const stop = () => {

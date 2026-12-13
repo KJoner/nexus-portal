@@ -21,7 +21,7 @@ bash ~/nexus/deploy.sh               # 以后：在任意目录执行都会找�
 | 命令 | 作用 |
 | --- | --- |
 | `bash deploy.sh` | 没有部署就安装，已有部署就更新到最新正式版本；版本相同且服务健康时不做任何改动 |
-| `--version 0.4.0` | 安装或更新到指定版本（不能低于当前版本，回滚请用 `--restore`） |
+| `--version 0.5.0` | 安装或更新到指定版本（不能低于当前版本，回滚请用 `--restore`） |
 | `--install-dir DIR` | 指定部署目录。默认依次识别：正在运行的 Nexus 容器所在目录 → 当前目录 → `~/nexus`（root 为 `/opt/nexus`） |
 | `--backup` / `--list-backups` | 立即备份 / 列出备份 |
 | `--verify-backup [名称]` | 在隔离的临时容器中还原并启动备份，确认它真的可以恢复 |
@@ -60,7 +60,7 @@ bash ~/nexus/deploy.sh               # 以后：在任意目录执行都会找�
 mkdir -p ~/nexus && cd ~/nexus
 curl -fsSLO https://raw.githubusercontent.com/KJoner/nexus-portal/main/compose.yaml
 curl -fsSL https://raw.githubusercontent.com/KJoner/nexus-portal/main/.env.example -o .env && chmod 600 .env
-docker run --rm -i --entrypoint node kjoner/nexus-portal:0.4.0 server/cli.mjs hash-password   # 输入密码后按 Ctrl+D，得到哈希
+docker run --rm -i --entrypoint node kjoner/nexus-portal:0.5.0 server/cli.mjs hash-password   # 输入密码后按 Ctrl+D，得到哈希
 nano .env               # 填 NEXUS_PASSWORD_HASH='上一步的哈希'（单引号）、NEXUS_SECRET（openssl rand -base64 32）、NEXUS_VERSION
 docker compose up -d
 docker compose ps       # STATUS 显示 healthy 即可
@@ -74,8 +74,8 @@ docker compose ps       # STATUS 显示 healthy 即可
 
 | 标签 | 含义 |
 | --- | --- |
-| `0.4.0` | 固定版本，生产环境推荐写这个 |
-| `0.4` | 0.4.x 的最新补丁版本 |
+| `0.5.0` | 固定版本，生产环境推荐写这个 |
+| `0.5` | 0.5.x 的最新补丁版本 |
 | `latest` | 最新的**稳定**版本；预发布版本不会覆盖它 |
 | `0.2.0-rc.1` | 预发布版本，只有这一个标签 |
 
@@ -87,10 +87,10 @@ docker compose ps       # STATUS 显示 healthy 即可
 查看正在运行的版本：
 
 ```bash
-docker compose logs nexus | head -1          # [nexus] 0.4.0 已启动 …
-docker image inspect kjoner/nexus-portal:0.4.0 \
+docker compose logs nexus | head -1          # [nexus] 0.5.0 已启动 …
+docker image inspect kjoner/nexus-portal:0.5.0 \
   --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'   # 对应的 Git 提交
-docker buildx imagetools inspect kjoner/nexus-portal:0.4.0                 # 包含的架构
+docker buildx imagetools inspect kjoner/nexus-portal:0.5.0                 # 包含的架构
 ```
 
 ## 目录
@@ -137,12 +137,17 @@ scripts          镜像冒烟测试（CI 与本地共用）
 
 安装（Windows / macOS 的 Chrome）：
 
-1. 从 Releases 下载 `nexus-portal-chrome-vX.Y.Z.zip`（`ext-v` 前缀的版本）。
+1. 打开门户的「下载中心」（`/downloads`，首页顶部导航）下载 Chrome 或 Edge 版；也可以从 Releases 下载 `nexus-portal-chrome-vX.Y.Z.zip`（`ext-v` 前缀的版本）。
 2. 打开 `chrome://extensions`，开启「开发者模式」，把 ZIP 拖到这个页面上。
 
 更新时同样拖入新的 ZIP，连接和缓存都会保留。
 
 连接方法、更新说明、缓存与安全设计、发布流程、手动验收与上架 Chrome Web Store 的准备，见 [docs/extension.md](docs/extension.md)。
+
+## 下载中心与 iOS 快捷指令（v0.5）
+
+- **下载中心**（`/downloads`）：公开页面，不登录也能查看。浏览器扩展的安装包随镜像提供（构建时从同一提交打包，版本与 SHA-256 来自构建）；iOS / iPadOS 快捷指令「收藏到 Nexus」通过 iCloud 链接（`NEXUS_SHORTCUT_URL`）一键添加，没有链接时显示手动创建步骤。
+- **收藏到 Nexus**：任何 App 里点「分享」→「收藏到 Nexus」，网页保存到你的收藏，不打开 Nexus、不重新登录。快捷指令使用独立的授权码（只能添加收藏，可单独撤销），在下载中心登录后生成。详见 [docs/ios-shortcut.md](docs/ios-shortcut.md)。
 
 ## 本地开发
 
@@ -223,11 +228,11 @@ git push origin v0.2.0
 ```bash
 cd ~/nexus
 # 先备份数据卷（见下方「备份」）
-sed -i 's/^NEXUS_VERSION=.*/NEXUS_VERSION=0.4.0/' .env
+sed -i 's/^NEXUS_VERSION=.*/NEXUS_VERSION=0.5.0/' .env
 docker compose pull
 docker compose up -d
 docker compose ps                      # healthy
-docker compose logs --tail 20 nexus    # 第一行会显示「[nexus] 0.4.0 已启动」
+docker compose logs --tail 20 nexus    # 第一行会显示「[nexus] 0.5.0 已启动」
 ```
 
 数据库迁移会在启动时自动执行。浏览器端的 Service Worker 会在下次打开页面时自动更新。
@@ -330,6 +335,8 @@ docker compose up -d
 | `NEXUS_HEALTH_ALLOW_LOOPBACK` | 是否允许访问回环地址，默认 `false` |
 | `NEXUS_UNSPLASH_ACCESS_KEY` | 可选。填写后，外观设置中出现 Unsplash 壁纸来源；Key 只在服务器使用，每个部署需自行申请 |
 | `NEXUS_LITESYNC_URL` | 可选（v0.4）。本部署的 LiteSync 地址（https）。设置后应用目录里才出现 LiteSync，用户自己选择是否添加，任何人都不会被自动固定 |
+| `NEXUS_SHORTCUT_URL` | 可选（v0.5）。「收藏到 Nexus」快捷指令的 iCloud 分享链接（`https://www.icloud.com/shortcuts/…`，制作方法见 [docs/ios-shortcut.md](docs/ios-shortcut.md#23-部署者制作-icloud-链接一次)）。未设置时下载中心显示手动创建步骤 |
+| `NEXUS_DOWNLOADS_DIR` | v0.5。下载中心提供的安装包目录（含 `manifest.json`）；镜像中已设为 `/app/downloads`，一般不用改。未设置或目录无效时，下载中心改为链接到 GitHub Releases |
 | `NEXUS_PUBLIC_URL` | v0.4 起服务端也读取：统一身份的回调地址（`/auth/callback`）、退出后的回跳地址由它生成；配置了统一身份时必填，生产环境必须 https |
 | `NEXUS_DATABASE_URL` | 可选（v0.4）。PostgreSQL 连接串；未设置时使用数据目录里的 SQLite。从 SQLite 迁移见 [`docs/deploy.md`](docs/deploy.md#8-迁移到-postgresql公开部署) |
 | `NEXUS_OIDC_ISSUER` / `NEXUS_OIDC_CLIENT_ID` / `NEXUS_OIDC_CLIENT_SECRET` | 可选（v0.4）。统一身份（OIDC，授权码 + PKCE，只在服务端完成）。三者与 `NEXUS_PUBLIC_URL` 一起设置后开启多账号 |

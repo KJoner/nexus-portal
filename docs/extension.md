@@ -9,6 +9,7 @@
 ## 在 Windows 的 Chrome 中安装
 
 1. 下载 `nexus-portal-chrome-vX.Y.Z.zip`，可以从下面任一处获取：
+   - 门户的「下载中心」（`/downloads`，服务端 0.5.0 起）：安装包随镜像提供，与同一提交的 `ext-v` 发布逐字节相同，页面上有 SHA-256
    - 仓库的 **Releases** 页面中带 `ext-v` 前缀的版本
    - Actions › Chrome extension 中某次运行的 Artifacts（下载后先解开外层压缩包）
 2. 在 Chrome 地址栏打开 `chrome://extensions`，打开右上角的「开发者模式」。

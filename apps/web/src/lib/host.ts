@@ -25,6 +25,11 @@ export interface Host {
    * (/account/connect); the extension pairs on its options page instead.
    */
   connectAccount?: () => void;
+  /**
+   * v0.5 下载中心 (/downloads) is a page of the portal: the browser extension, which renders the
+   * same home page from its own files, has no such page and shows no link to it.
+   */
+  downloads: boolean;
 }
 
 export const host: Host = {
@@ -32,6 +37,7 @@ export const host: Host = {
   useImage: (src) => src,
   useWallpaperFile: () => undefined,
   localWhere: '此浏览器',
+  downloads: true,
 };
 
 export function configureHost(next: Partial<Host>) {

@@ -19,6 +19,7 @@ const PUBLIC: Record<string, string> = {
   'GET /api/healthz': '存活探针，不含任何账号数据',
   'GET /api/v2/catalog': '公共应用目录（模板，与账号无关）',
   'GET /api/v2/auth/options': '登录页需要知道有哪些登录方式',
+  'GET /api/v2/downloads': '下载中心（v0.5）：本部署提供的安装包与快捷指令链接，与账号无关',
   'GET /api/auth/session': '只回答当前浏览器是否已登录',
   'POST /api/auth/login': '旧管理员口令登录本身',
   'POST /api/auth/logout': '退出（没有会话时什么也不做）',

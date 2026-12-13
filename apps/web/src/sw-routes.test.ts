@@ -28,11 +28,14 @@ describe('Service Worker navigation routing (NEX-01)', () => {
     '/api/events',
     '/icons/icon-192.png',
     '/manifest.webmanifest',
+    // v0.5 下载中心: the packages are files of the server, opened in a tab or downloaded.
+    '/downloads/nexus-portal-chrome-v0.2.0.zip',
+    '/downloads/nexus-portal-edge-v0.2.0.zip',
   ])('%s goes to the server, never to the cached shell', (path) => {
     expect(nav(path)).toBe(false);
   });
 
-  it.each(['/', '/library', '/catalog', '/settings/data', '/settings/data?pair=ABCD-EFGH', '/?auth_error=state', '/?q=a.b', '/library?folder=x.y'])('%s still opens offline from the app shell', (path) => {
+  it.each(['/', '/downloads', '/library', '/catalog', '/settings/data', '/settings/data?pair=ABCD-EFGH', '/?auth_error=state', '/?q=a.b', '/library?folder=x.y'])('%s still opens offline from the app shell', (path) => {
     expect(nav(path)).toBe(true);
   });
 

@@ -14,9 +14,9 @@ curl -fsSLO https://raw.githubusercontent.com/KJoner/nexus-portal/main/compose.y
 curl -fsSL https://raw.githubusercontent.com/KJoner/nexus-portal/main/.env.example -o .env
 chmod 600 .env
 # 编辑 .env：
-#   NEXUS_VERSION        镜像版本，例如 0.4.0（不带 v）
+#   NEXUS_VERSION        镜像版本，例如 0.5.0（不带 v）
 #   NEXUS_PASSWORD_HASH  访问密码的 Argon2id 哈希，用单引号括起来；生成：
-#                        docker run --rm -i --entrypoint node kjoner/nexus-portal:0.4.0 server/cli.mjs hash-password
+#                        docker run --rm -i --entrypoint node kjoner/nexus-portal:0.5.0 server/cli.mjs hash-password
 #   NEXUS_SECRET     openssl rand -base64 32
 #   NEXUS_PUBLIC_URL 对外地址，例如 https://home.example.com
 docker compose up -d
@@ -118,7 +118,7 @@ docker compose logs --tail 5 nexus     # 「[nexus] 0.2.0 已启动 …」
 
 数据库迁移在启动时自动执行。浏览器端的 Service Worker 会在下次打开时自动更新。
 
-回滚时把 `NEXUS_VERSION` 改回旧版本，同样执行 `pull` 和 `up -d`。如果新版本已经迁移过数据库，旧版本会拒绝启动，并提示「数据库版本比当前程序新」，防止旧代码损坏新格式的数据。这时先恢复升级前的备份，再启动旧版本。具体命令见 README 的「回滚」一节。
+回滚时把 `NEXUS_VERSION` 改回旧版本，同样执行 `pull` 和 `up -d`。如果新版本已经迁移过数据库，旧版本会拒绝启动，并提示「数据库版本比当前程序新」，防止旧代码损坏新格式的数据。这时先恢复升级前的备份，再启动旧版本。具体命令见 README 的「回滚」一节。0.5.0 会把数据库升级到 SQLite 第 12 版 / PostgreSQL 第 6 版，从 0.5.0 回滚到 0.4.x 属于这种情况。
 
 ## 6. 设置各浏览器的入口
 
@@ -128,7 +128,7 @@ docker compose logs --tail 5 nexus     # 「[nexus] 0.2.0 已启动 …」
 | Windows Edge | 设置 › 开始、主页和新建标签页 › Microsoft Edge 启动时 → 打开这些页面；同时设置「主页」按钮 |
 | iPhone Safari | 打开门户 → 分享 › 添加到主屏幕（以独立应用打开）；或加入「个人收藏」显示在起始页 |
 
-Chrome / Edge 的「新标签页」需要浏览器扩展才能替换，第一阶段不做扩展。
+Chrome / Edge 的「新标签页」需要浏览器扩展才能替换：在门户的「下载中心」（`/downloads`）下载安装。iPhone / iPad 上可以安装「收藏到 Nexus」快捷指令，在任何 App 里分享网页到收藏，见 [ios-shortcut.md](ios-shortcut.md)。
 
 ## 7. 环境变量
 
@@ -152,6 +152,8 @@ Chrome / Edge 的「新标签页」需要浏览器扩展才能替换，第一阶
 | `NEXUS_HEALTH_ALLOW_LOOPBACK` | `false` | 允许检查回环地址（不建议） |
 | `NEXUS_COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 | `NEXUS_SESSION_DAYS` | `30` | 会话有效天数，使用中自动续期 |
+| `NEXUS_SHORTCUT_URL` | 空 | v0.5：「收藏到 Nexus」快捷指令的 iCloud 链接，见 [ios-shortcut.md](ios-shortcut.md)；未设置时下载中心显示手动创建步骤 |
+| `NEXUS_DOWNLOADS_DIR` | 镜像中 `/app/downloads` | v0.5：下载中心的安装包目录（构建时生成），一般不用改 |
 
 ## 8. 迁移到 PostgreSQL（公开部署）
 

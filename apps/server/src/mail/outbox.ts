@@ -37,7 +37,7 @@ export interface MailProvider {
 export const recipientHash = (address: string) => createHash('sha256').update(address.trim().toLowerCase()).digest('hex');
 const short = (hash: string) => hash.slice(0, 10);
 
-export type Template = 'device-authorized' | 'signed-out-everywhere' | 'signed-out-all-products';
+export type Template = 'device-authorized' | 'shortcut-authorized' | 'signed-out-everywhere' | 'signed-out-all-products';
 
 export function render(template: Template, data: Record<string, string>): { subject: string; text: string } {
   switch (template) {
@@ -45,6 +45,11 @@ export function render(template: Template, data: Record<string, string>): { subj
       return {
         subject: '新的浏览器扩展已连接到你的 Nexus 账号',
         text: `你的 Nexus 账号刚刚授权了一个新设备：${data.device ?? '浏览器扩展'}（权限：${data.scopes ?? '读取导航'}）。\n\n如果这不是你本人的操作，请登录 Nexus，在「设置 › 账号与同步 › 浏览器扩展」中撤销它，并修改账号密码。\n\n这封邮件由系统自动发送，请勿直接回复。`,
+      };
+    case 'shortcut-authorized':
+      return {
+        subject: '你的 Nexus 账号新增了一个快捷指令授权',
+        text: `你的 Nexus 账号刚刚生成了一个快捷指令授权：${data.device ?? '收藏到 Nexus'}（只能添加收藏，不能读取、修改或删除）。\n\n如果这不是你本人的操作，请登录 Nexus，在「设置 › 账号与同步 › iOS 快捷指令」中撤销它，并修改账号密码。\n\n这封邮件由系统自动发送，请勿直接回复。`,
       };
     case 'signed-out-everywhere':
       return {

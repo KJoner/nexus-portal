@@ -1,4 +1,4 @@
-import { isDeviceScope, PAIR_CODE_ALPHABET, type DeviceInfo, type DeviceScope, type PairingRequest, type PairPollResponse, type PairStartResponse } from '@nexus/shared';
+import { isDeviceScope, MAX_SHORTCUT_DEVICES, PAIR_CODE_ALPHABET, type DeviceInfo, type DeviceKind, type DeviceScope, type PairingRequest, type PairPollResponse, type PairStartResponse } from '@nexus/shared';
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { forUpdate, type DB } from '../db';
 
@@ -25,6 +25,9 @@ interface Row {
   last_used_at: number | null;
   revoked_at?: number | null;
   revoked_reason?: string | null;
+  /** v0.5 (SQLite v12 / PG v6). */
+  kind?: string | null;
+  folder_id?: string | null;
 }
 
 /** Comma list from the database → known scopes only (an unknown word grants nothing). */
@@ -37,7 +40,21 @@ const info = (r: Row): DeviceInfo => ({
   lastUsedAt: iso(r.last_used_at === null ? null : Number(r.last_used_at)),
   scopes: parseScopes(r.scopes),
   ...(r.revoked_at === null || r.revoked_at === undefined ? {} : { revokedAt: iso(Number(r.revoked_at)), revokedReason: r.revoked_reason ?? null }),
+  kind: kindOf(r.kind),
+  ...(kindOf(r.kind) === 'shortcut' ? { folderId: r.folder_id ?? null } : {}),
 });
+const kindOf = (k: string | null | undefined): DeviceKind => (k === 'shortcut' ? 'shortcut' : 'extension');
+
+/** Why a 快捷指令 authorization was not issued. */
+export class ShortcutRefused extends Error {
+  constructor(
+    readonly code: 'limit' | 'account',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ShortcutRefused';
+  }
+}
 
 /** The device behind a request: whose data it reads, and what it may do. */
 export interface DeviceAuth extends DeviceInfo {
@@ -63,16 +80,16 @@ export class Devices {
 
   /** Active devices first; then those revoked by an account-wide revocation in the last 30 days. */
   async list(ownerId: string): Promise<DeviceInfo[]> {
-    const rows = await this.db.all<Row>('select id, owner_id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason from devices where owner_id = ? and (revoked_at is null or revoked_at > ?) order by created_at', [ownerId, this.now() - REVOKED_LISTED_DAYS * DAY]);
+    const rows = await this.db.all<Row>('select id, owner_id, name, scopes, created_at, last_used_at, revoked_at, revoked_reason, kind, folder_id from devices where owner_id = ? and (revoked_at is null or revoked_at > ?) order by created_at', [ownerId, this.now() - REVOKED_LISTED_DAYS * DAY]);
     return [...rows.filter((r) => r.revoked_at === null), ...rows.filter((r) => r.revoked_at !== null)].map(info);
   }
 
   /** A new device of `ownerId` under the account's current epoch (read by the same statement). */
-  async create(ownerId: string, name: string, userAgent: string, scopes: readonly DeviceScope[] = ['config:read']): Promise<{ device: DeviceInfo; token: string }> {
+  async create(ownerId: string, name: string, userAgent: string, scopes: readonly DeviceScope[] = ['config:read'], shortcut: { folderId: string | null } | null = null): Promise<{ device: DeviceInfo; token: string }> {
     const token = `nxd_${randomBytes(32).toString('base64url')}`;
     const granted = [...new Set(scopes)].filter(isDeviceScope);
-    const row: Row = { id: randomBytes(9).toString('base64url'), owner_id: ownerId, name, scopes: (granted.length ? granted : ['config:read']).join(','), created_at: this.now(), last_used_at: null };
-    const { changes } = await this.db.run('insert into devices (id, owner_id, name, token_hash, scopes, created_at, last_used_at, user_agent, auth_epoch) select ?, id, ?, ?, ?, ?, ?, ?, auth_epoch from users where id = ?', [row.id, row.name, sha256(token), row.scopes, row.created_at, null, userAgent.slice(0, 200), ownerId]);
+    const row: Row = { id: randomBytes(9).toString('base64url'), owner_id: ownerId, name, scopes: (granted.length ? granted : ['config:read']).join(','), created_at: this.now(), last_used_at: null, kind: shortcut ? 'shortcut' : 'extension', folder_id: shortcut?.folderId ?? null };
+    const { changes } = await this.db.run('insert into devices (id, owner_id, name, token_hash, scopes, created_at, last_used_at, user_agent, auth_epoch, kind, folder_id) select ?, id, ?, ?, ?, ?, ?, ?, auth_epoch, ?, ? from users where id = ?', [row.id, row.name, sha256(token), row.scopes, row.created_at, null, userAgent.slice(0, 200), row.kind!, row.folder_id ?? null, ownerId]);
     if (!changes) throw new Error(`账号 ${ownerId} 不存在`);
     await this.db.run('delete from devices where revoked_at is not null and revoked_at < ?', [this.now() - REVOKED_LISTED_DAYS * DAY]);
     return { device: info(row), token };
@@ -92,10 +109,31 @@ export class Devices {
     });
   }
 
+  /**
+   * v0.5 收藏到 Nexus: a 快捷指令 authorization issued to the signed-in account (no pairing — the
+   * person is signed in on this very page). Scope `items:add` only; saves into `folderId`. Like a
+   * pairing it is bound to the account's epoch at the time the request was authenticated, and an
+   * account has at most MAX_SHORTCUT_DEVICES of them.
+   */
+  async createShortcut(ownerId: string, authEpoch: number, name: string, userAgent: string, folderId: string | null): Promise<{ device: DeviceInfo; token: string }> {
+    return this.db.tx(async () => {
+      const owner = await this.db.get<{ auth_epoch: number; disabled: number }>(`select auth_epoch, disabled from users where id = ?${forUpdate(this.db)}`, [ownerId]);
+      if (!owner || Number(owner.disabled) || Number(owner.auth_epoch) !== authEpoch) throw new ShortcutRefused('account', '登录已失效，请重新登录后再生成');
+      const used = Number((await this.db.get<{ n: number }>("select count(*) as n from devices where owner_id = ? and kind = 'shortcut' and revoked_at is null", [ownerId]))!.n);
+      if (used >= MAX_SHORTCUT_DEVICES) throw new ShortcutRefused('limit', `快捷指令授权最多 ${MAX_SHORTCUT_DEVICES} 个，请先撤销不用的`);
+      return this.create(ownerId, name, userAgent, ['items:add'], { folderId });
+    });
+  }
+
+  /** v0.5: where a 快捷指令 saves (null: 未分组). Only the account's own 快捷指令: false otherwise. */
+  async setShortcutFolder(ownerId: string, id: string, folderId: string | null): Promise<boolean> {
+    return (await this.db.run("update devices set folder_id = ? where id = ? and owner_id = ? and kind = 'shortcut' and revoked_at is null", [folderId, id, ownerId])).changes > 0;
+  }
+
   /** The device behind a token, or null. Use is recorded at most once an hour (no write per request). */
   async validate(token: string): Promise<DeviceAuth | null> {
     const row = await this.db.get<Row & { auth_epoch: number; user_epoch: number; disabled: number }>(
-      'select d.id, d.owner_id, d.name, d.scopes, d.created_at, d.last_used_at, d.revoked_at, d.auth_epoch, u.auth_epoch as user_epoch, u.disabled from devices d join users u on u.id = d.owner_id where d.token_hash = ?',
+      'select d.id, d.owner_id, d.name, d.scopes, d.created_at, d.last_used_at, d.revoked_at, d.kind, d.folder_id, d.auth_epoch, u.auth_epoch as user_epoch, u.disabled from devices d join users u on u.id = d.owner_id where d.token_hash = ?',
       [sha256(token)],
     );
     if (!row) return null;

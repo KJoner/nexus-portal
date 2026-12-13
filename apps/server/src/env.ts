@@ -35,6 +35,17 @@ export interface Env {
    * is set; it is never pinned for anyone.
    */
   litesyncUrl?: string | null;
+  /**
+   * v0.5 下载中心: the folder with the install packages built into the image (manifest.json + the
+   * browser extension ZIPs; the Docker image sets /app/downloads). Null: the page links to the
+   * project's releases instead.
+   */
+  downloadsDir?: string | null;
+  /**
+   * v0.5 下载中心: the iCloud link of the 「收藏到 Nexus」 快捷指令 (https://www.icloud.com/shortcuts/…).
+   * Null: the page shows how to make it by hand instead.
+   */
+  shortcutUrl?: string | null;
   /** v0.4: PostgreSQL (public deployments). Unset: SQLite in the data directory (self-hosted). */
   databaseUrl?: string | null;
   /** v0.4: this deployment's own address (https), for OIDC callbacks and links in mail. */
@@ -94,6 +105,10 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
 
   const litesyncUrl = source.NEXUS_LITESYNC_URL?.trim() || null;
   if (litesyncUrl && !/^https:\/\/[^\s/?#]+/i.test(litesyncUrl)) throw new EnvError('NEXUS_LITESYNC_URL 必须是 https:// 开头的完整地址');
+
+  const shortcutUrl = source.NEXUS_SHORTCUT_URL?.trim() || null;
+  if (shortcutUrl && !/^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}\/?$/i.test(shortcutUrl)) throw new EnvError('NEXUS_SHORTCUT_URL 必须是快捷指令的 iCloud 分享链接，例如 https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef');
+  const downloads = source.NEXUS_DOWNLOADS_DIR?.trim() || null;
 
   const publicUrl = source.NEXUS_PUBLIC_URL?.trim().replace(/\/+$/, '') || null;
   const issuer = source.NEXUS_OIDC_ISSUER?.trim() || null;
@@ -179,6 +194,8 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
     secret: source.NEXUS_SECRET?.trim() || null,
     unsplashKey: source.NEXUS_UNSPLASH_ACCESS_KEY?.trim() || null,
     litesyncUrl,
+    downloadsDir: downloads && existsSync(resolve(downloads, 'manifest.json')) ? resolve(downloads) : null,
+    shortcutUrl,
     databaseUrl,
     publicUrl,
     oidc,

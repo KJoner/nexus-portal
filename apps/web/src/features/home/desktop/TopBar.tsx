@@ -3,6 +3,7 @@ import { Moon, Settings, Sun } from 'lucide-react';
 import { forwardRef, type CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { cn } from '../../../lib/cn';
+import { host } from '../../../lib/host';
 import { reveal, type Near } from '../../../lib/proximity';
 import { useResolvedTheme } from '../../../lib/theme';
 import { patch } from '../../settings/model';
@@ -24,7 +25,7 @@ interface Props {
 }
 
 /**
- * Logo, navigation (首页 · 我的收藏), the save status, service status for operators, the theme and
+ * Logo, navigation (首页 · 我的收藏 · 下载中心), the save status, service status for operators, the theme and
  * settings — each following 首页显示 (always / on hover / hidden). A failing service is shown whatever
  * the setting says. UI v2: nothing here names the account (spec 02 N1); 应用目录 is a source of
  * 添加收藏 now, not a destination of its own.
@@ -62,6 +63,12 @@ export const TopBar = forwardRef<HTMLButtonElement, Props>(function TopBar({ sum
               {ui.navApps && (
                 <Link to="/settings/favorites" className={navLink}>
                   我的收藏
+                </Link>
+              )}
+              {/* v0.5: the clients (extension, 快捷指令) — a page of the portal, not of the extension's new tab. */}
+              {host.downloads && (
+                <Link to="/downloads" className={navLink}>
+                  下载中心
                 </Link>
               )}
               {ui.navOverview && showStatus && (

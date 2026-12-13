@@ -2,7 +2,7 @@
 
 ARG NODE_IMAGE=node:22-alpine
 
-# ── Build: web (Vite) + server (esbuild bundle) ─────────────────────────────
+# ── Build: web (Vite) + server (esbuild bundle) + the browser extension (下载中心) ──
 # The output is plain JS/CSS, so this stage always runs on the builder's native platform;
 # multi-arch builds only repeat the small native-module stage below.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
@@ -10,6 +10,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY apps/server/package.json apps/server/
+COPY apps/chrome-extension/package.json apps/chrome-extension/
 COPY packages/shared/package.json packages/shared/
 # No install scripts: nothing in the build needs them, and npm 10 would otherwise try to
 # compile better-sqlite3 from source although it ships prebuilt binaries.
@@ -18,7 +19,12 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY tsconfig.base.json ./
 COPY packages packages
 COPY apps apps
-RUN npm run build
+COPY scripts/downloads-manifest.mjs scripts/
+# v0.5 下载中心: the Chrome / Edge packages of the extension in this commit, with their manifest
+# (version from apps/chrome-extension/package.json, size and SHA-256 of each ZIP).
+RUN npm run build \
+ && npm run package -w @nexus/chrome-extension \
+ && node scripts/downloads-manifest.mjs apps/chrome-extension/release /src/downloads
 
 # ── Native modules (better-sqlite3, sharp) for the target platform ──────────
 # Versions come from the lockfile. Both packages ship musl x64/arm64 binaries.
@@ -50,11 +56,13 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8787 \
     NEXUS_DATA_DIR=/data \
-    NEXUS_WEB_DIST=/app/web
+    NEXUS_WEB_DIST=/app/web \
+    NEXUS_DOWNLOADS_DIR=/app/downloads
 WORKDIR /app
 COPY --from=native /deps/node_modules ./node_modules
 COPY --from=build /src/apps/server/dist ./server
 COPY --from=build /src/apps/web/dist ./web
+COPY --from=build /src/downloads ./downloads
 # Last, so a new version number does not invalidate the layers above.
 ARG NEXUS_VERSION=dev
 ENV NEXUS_VERSION=${NEXUS_VERSION}

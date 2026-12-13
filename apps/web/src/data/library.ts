@@ -22,8 +22,9 @@ export interface QueuedOp {
   /**
    * UI v2: `favorites` = 添加收藏 (one or many, all fields), `save` = 保存 of the unified editor
    * (all fields + pin, field-level CAS), `move` = 移动 / 排序 within or into a group.
+   * v0.5: `pinOrder` = 首页快捷方式排序, `serviceOrder` = 服务排序 (each its own order only).
    */
-  kind: 'create' | 'patch' | 'remove' | 'restore' | 'pin' | 'unpin' | 'favorites' | 'save' | 'move';
+  kind: 'create' | 'patch' | 'remove' | 'restore' | 'pin' | 'unpin' | 'favorites' | 'save' | 'move' | 'pinOrder' | 'serviceOrder';
   id?: string;
   body?: unknown;
   /** The item as this device last saw it (title for the conflict list, content for 另存一条). */
@@ -238,6 +239,10 @@ async function send(op: QueuedOp): Promise<Answer> {
       return t.saveFavorite(op.id!, { opId: op.opId, ...(op.body as { baseVersion: number; patch: FavoritePatch }) });
     case 'move':
       return t.moveItems({ opId: op.opId, ...(op.body as { ids: string[]; folderId: string; afterId?: string | null; baseVersions?: Record<string, number> }) });
+    case 'pinOrder':
+      return t.movePins({ opId: op.opId, ...(op.body as { ids: string[]; afterId?: string | null }) });
+    case 'serviceOrder':
+      return t.moveServices({ opId: op.opId, ...(op.body as { ids: string[]; afterId?: string | null; baseVersions?: Record<string, number> }) });
   }
 }
 
@@ -368,10 +373,10 @@ export async function resolveConflict(index: number, choice: LibraryChoice): Pro
     else r = await run({ ...c.op, opId: opId('patch'), body: { ...(c.op.body as object), baseVersion: back.item?.version ?? version + 1 } });
   } else if (c.op.kind === 'create' || c.op.kind === 'favorites') {
     r = await run({ ...c.op, opId: opId(c.op.kind), body: { ...(c.op.body as object), duplicatePolicy: c.code === 'DUPLICATE' ? 'update' : (c.op.body as { duplicatePolicy?: string })?.duplicatePolicy } });
-  } else if (c.op.kind === 'move') {
+  } else if (c.op.kind === 'move' || c.op.kind === 'serviceOrder' || c.op.kind === 'pinOrder') {
     // Mine: move them now, from where they are now (the order seen then no longer applies).
     const { baseVersions: _b, ...body } = c.op.body as { baseVersions?: Record<string, number> };
-    r = await run({ ...c.op, opId: opId('move'), body });
+    r = await run({ ...c.op, opId: opId(c.op.kind), body });
   } else {
     // A newer base: what is there now (the server sent it along with the refusal).
     r = await run({ ...c.op, opId: opId(c.op.kind), body: { ...(c.op.body as object), ...(version !== undefined ? { baseVersion: version } : {}) } });
@@ -430,6 +435,11 @@ export const libraryApi = {
    */
   moveItems: (items: Item[], folderId: string, afterId?: string | null) =>
     run({ opId: opId('move'), kind: 'move', body: { ids: items.map((i) => i.id), folderId, ...(afterId !== undefined ? { afterId } : {}), baseVersions: Object.fromEntries(items.map((i) => [i.id, i.version])) } }),
+  /** v0.5 首页快捷方式排序: these pinned favorites right after `afterId` (null: first; absent: last). Order only. */
+  movePins: (items: Item[], afterId?: string | null) => run({ opId: opId('pinOrder'), kind: 'pinOrder', body: { ids: items.map((i) => i.id), ...(afterId !== undefined ? { afterId } : {}) } }),
+  /** v0.5 服务排序: these services right after `afterId` in the 「服务」 list. Their groups and the pins stay as they are. */
+  moveServices: (items: Item[], afterId?: string | null) =>
+    run({ opId: opId('serviceOrder'), kind: 'serviceOrder', body: { ids: items.map((i) => i.id), ...(afterId !== undefined ? { afterId } : {}), baseVersions: Object.fromEntries(items.map((i) => [i.id, i.version])) } }),
   /** 书签导入的预览（tree: the groups it would create or use; nothing written). */
   previewBookmarks: (req: Omit<BookmarkImportRequest, 'opId' | 'dryRun'>) => currentTransport().items.previewImport({ opId: opId('preview'), ...req }),
   /** 书签导入 (tree by default for the new page: the file's folders become nested groups). */

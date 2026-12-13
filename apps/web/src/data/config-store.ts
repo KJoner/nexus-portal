@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { storage } from '../lib/storage';
 import { LOCAL_STORAGE_FAILED, type LocalTransport } from './local/transport';
 import { useStatusStore } from './status-store';
-import { HttpError, httpTransport, NetworkError, type Transport } from './transport';
+import { downloadsApi, HttpError, httpTransport, NetworkError, type Transport } from './transport';
 import { readWorkspace, switchWorkspace, writeWorkspace } from './workspace';
 
 export type SaveState =
@@ -670,6 +670,9 @@ export const devicesApi = {
   revoke: (id: string) => transport.revokeDevice(id),
   pairing: (code: string) => transport.pairingRequest(code),
   decide: (code: string, approve: boolean, scopes?: string[]) => transport.decidePairing(code, approve, scopes),
+  /** v0.5: the group a 快捷指令 saves into (null: 未分组) — the account's, like the authorization itself. */
+  setFolder: (id: string, folderId: string | null) => downloadsApi.setShortcutFolder(id, folderId),
+  folders: () => downloadsApi.folders(),
 };
 
 export async function deleteWallpaper(id: string): Promise<void> {

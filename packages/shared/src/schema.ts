@@ -76,6 +76,11 @@ export const AppSchema = z.object({
    * simply have none.
    */
   version: z.number().int().min(1).optional(),
+  /**
+   * v0.5: the favorite's place in the 「服务」 list (服务器填写，只读；客户端排序服务区时用它，
+   * 没有的排在后面、保持原来的顺序). Never stored in the entry itself: see extraOf.
+   */
+  servicePosition: z.number().optional(),
 });
 
 /**

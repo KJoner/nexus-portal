@@ -1,5 +1,5 @@
 import { hostOf, matchApps, MAX_PINS, mobileShortcuts, paginate, uiPreset, type AppEntry, type SearchRow } from '@nexus/shared';
-import { Activity, Ban, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ExternalLink, EyeOff, Heart, Image, LayoutTemplate, Lock, Pencil, Pin, PinOff, Plus, Search, Settings } from 'lucide-react';
+import { Activity, Ban, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Download, ExternalLink, EyeOff, Heart, Image, LayoutTemplate, Lock, Pencil, Pin, PinOff, Plus, Search, Settings } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ActionSheet, type SheetItem, type SheetState } from '../../../components/ActionSheet';
@@ -131,6 +131,8 @@ export function MobileHome() {
       header: { target: { kind: 'system', icon: Image }, name: entry.name, sub: '壁纸与首页' },
       items: [
         { label: '打开设置', icon: Settings, onSelect: () => navigate('/settings') },
+        // v0.5: 收藏到 Nexus is installed from a phone — the 下载中心 is one long press away.
+        ...(host.downloads ? [{ label: '下载中心', icon: Download, onSelect: () => navigate('/downloads') }] : []),
         { label: '换一张壁纸', icon: Image, onSelect: changeWallpaper },
         ...(ro
           ? []

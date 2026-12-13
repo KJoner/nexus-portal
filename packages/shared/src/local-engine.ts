@@ -5,6 +5,7 @@ import { CreateFavoritesSchema, extraForNew, FavoriteRefused, favoriteAppFields,
 import { BookmarkImportSchema, bookmarkGroup, newGroupId, planBookmarkTree, type BookmarkImportRequest } from './bookmarks';
 import { survivingAncestor, UNFILED } from './groups';
 import { ITEM_LIMITS, ItemInputSchema, ItemPatchSchema, itemUrlKey, OpIdSchema, type ChangesResponse, type Item, type ItemChange, type ItemInput, type ItemKind, type ItemPatch, type ItemSource, type ItemWriteResult, type SnapshotResponse } from './items';
+import { movePinsOrder, MovePinsSchema, MoveServicesSchema, placeServices, type MovePinsRequest, type MoveServicesRequest } from './manual-order';
 import { applyOps, normalizeConfig, OpError, type Op, type OpBatch } from './ops';
 import { AppSchema, ConfigSchema, isPinnable, LOCKED_CATEGORY, MAX_PINS, type AppEntry, type Config, type Snapshot } from './schema';
 
@@ -55,6 +56,8 @@ export interface LocalRow {
   /** The home page's entry besides the item's own columns (JSON, as the server stores it). */
   extra: string;
   position: number;
+  /** v0.5: place in the 「服务」 list (null or absent: never ordered there). */
+  servicePosition?: number | null;
   version: number;
   /** Version at which each field last changed (field-level CAS), and `restored`. */
   fieldVersions: Record<string, number>;
@@ -185,7 +188,7 @@ const parse = <T>(s: string, fallback: T): T => {
 };
 
 function toItem(r: LocalRow, pinned: ReadonlySet<string>): Item {
-  return { id: r.id, kind: r.kind, source: r.source, catalogId: r.catalogId, title: r.title, url: r.url, folderId: r.folderId, tags: [...r.tags], note: r.note, iconRef: r.iconRef, version: r.version, pinned: pinned.has(r.id), position: r.position, createdAt: r.createdAt, updatedAt: r.updatedAt, deletedAt: r.deletedAt, importId: r.importId, app: favoriteAppFields(r.extra) };
+  return { id: r.id, kind: r.kind, source: r.source, catalogId: r.catalogId, title: r.title, url: r.url, folderId: r.folderId, tags: [...r.tags], note: r.note, iconRef: r.iconRef, version: r.version, pinned: pinned.has(r.id), position: r.position, servicePosition: r.servicePosition ?? null, createdAt: r.createdAt, updatedAt: r.updatedAt, deletedAt: r.deletedAt, importId: r.importId, app: favoriteAppFields(r.extra) };
 }
 
 /** The home page's view of an item (ItemStore.toApp); null when it cannot be shown there. */
@@ -201,6 +204,7 @@ export function rowToApp(r: LocalRow): AppEntry | null {
     categoryId: r.folderId || LOCKED_CATEGORY.none,
     ...(r.catalogId ? { catalogId: r.catalogId } : {}),
     version: r.version,
+    ...(typeof r.servicePosition === 'number' ? { servicePosition: r.servicePosition } : {}),
   });
   return parsed.success ? parsed.data : null;
 }
@@ -282,6 +286,7 @@ interface Draft {
   iconRef?: string;
   extra?: string;
   position?: number;
+  servicePosition?: number | null;
   importId?: string | null;
   createdAt?: number;
 }
@@ -304,6 +309,7 @@ function insert(s: LocalState, d: Draft, now: number): LocalRow {
     iconRef: d.iconRef ?? '',
     extra: d.extra ?? '',
     position: d.position ?? maxPosition(s) + 1,
+    servicePosition: d.servicePosition ?? null,
     version: 1,
     fieldVersions: {},
     importId: d.importId ?? null,
@@ -316,7 +322,7 @@ function insert(s: LocalState, d: Draft, now: number): LocalRow {
   return row;
 }
 
-type RowSet = Partial<{ title: string; url: string; folderId: string; tags: string[]; note: string; iconRef: string; extra: string; position: number; kind: ItemKind; catalogId: string | null }>;
+type RowSet = Partial<{ title: string; url: string; folderId: string; tags: string[]; note: string; iconRef: string; extra: string; position: number; servicePosition: number | null; kind: ItemKind; catalogId: string | null }>;
 
 function update(s: LocalState, id: string, set: RowSet, now: number, action: 'upsert' | 'restore' = 'upsert', extraFields: readonly string[] = []): LocalRow {
   const r = s.rows[id]!;
@@ -946,6 +952,36 @@ export const localItems = {
     });
   },
 
+  /** v0.5 首页快捷方式排序：只改 pins 的先后，不固定、不取消固定、不改分组。 */
+  movePins(s: LocalState, raw: MovePinsRequest, now: number): { pins: string[]; ownerRevision: number } {
+    const req = validate(MovePinsSchema, raw);
+    return write(s, req.opId, ['move-pins', req], now, () => {
+      const next = refused(() => movePinsOrder(pinnedIds(s), req.ids, req.afterId));
+      return { pins: writePins(s, next), ownerRevision: 0 };
+    });
+  },
+
+  /** v0.5 服务排序：只写 servicePosition（服务列表自己的顺序），分组内顺序与首页都不动。 */
+  moveServices(s: LocalState, raw: MoveServicesRequest, now: number) {
+    const req = validate(MoveServicesSchema, raw);
+    return write(s, req.opId, ['move-services', req], now, () => {
+      const ids = [...new Set(req.ids)];
+      for (const id of ids) {
+        const item = live(s, id);
+        if (item.app?.kind !== 'service') throw new LocalApiError(409, 'ORDER_CONFLICT', `「${item.title}」已经不是服务了，请刷新后再排序`, { order: [] });
+        const base = req.baseVersions?.[id];
+        if (base !== undefined && (s.rows[id]!.fieldVersions.servicePosition ?? 0) > base) throw new LocalApiError(409, 'FIELD_CONFLICT', `「${item.title}」在别处已被排序，请刷新后再排序`, { currentVersion: item.version, conflictFields: ['servicePosition'], item });
+      }
+      const services = liveRows(s)
+        .filter((r) => favoriteAppFields(r.extra)?.kind === 'service')
+        .map((r) => ({ id: r.id, folderId: r.folderId, position: r.position, servicePosition: r.servicePosition ?? null }));
+      const writes = refused(() => placeServices(services, s.doc.categories, ids, req.afterId));
+      for (const [id, servicePosition] of writes) update(s, id, { servicePosition }, now);
+      const pinned = new Set(pinnedIds(s));
+      return { items: [...writes.keys()].map((id) => toItem(s.rows[id]!, pinned)), ownerRevision: 0 };
+    });
+  },
+
   /** 撤销本次导入: only what that import added and nobody changed since. */
   undoImport(s: LocalState, importId: string, opId: string, now: number) {
     return write(s, opId, ['undo-import', importId], now, () => {
@@ -1022,7 +1058,7 @@ export const localItems = {
       for (const it of plan.create) {
         let app = it.app;
         if (app && it.icon) app = { ...app, icon: { ...app.icon, source: 'upload', ref: storeIcon(it.icon.dataUrl) } };
-        insert(s, { id: it.id, kind: it.kind, source: 'import', catalogId: it.catalogId, title: it.title, url: it.url, folderId: it.folderId, tags: it.tags, note: it.note, iconRef: it.iconRef, extra: app ? extraOf(app) : '', position: position++, importId, ...(it.createdAt ? { createdAt: it.createdAt } : {}) }, now);
+        insert(s, { id: it.id, kind: it.kind, source: 'import', catalogId: it.catalogId, title: it.title, url: it.url, folderId: it.folderId, tags: it.tags, note: it.note, iconRef: it.iconRef, extra: app ? extraOf(app) : '', position: position++, servicePosition: it.servicePosition, importId, ...(it.createdAt ? { createdAt: it.createdAt } : {}) }, now);
       }
       for (const u of plan.update) update(s, u.id, { title: u.title, folderId: u.folderId, tags: u.tags, note: u.note, kind: u.kind, catalogId: u.catalogId, ...(u.extra !== null ? { extra: u.extra } : {}) }, now);
       const addedPins = plan.pins.filter((id) => !basis.pins.includes(id));
@@ -1071,7 +1107,7 @@ export function exportCollection(s: LocalState, icons: Record<string, string>, e
   const used = new Set(live.map((r) => r.folderId));
   const items = live.map((r) => {
     const extra = parse<Record<string, unknown>>(r.extra, {});
-    return { id: r.id, kind: r.kind, title: r.title, url: r.url, folderId: r.folderId, tags: [...r.tags], note: r.note, catalogId: r.catalogId, pinned: pinned.has(r.id), createdAt: new Date(r.createdAt).toISOString(), position: r.position, ...(r.iconRef ? { iconRef: r.iconRef } : {}), ...(Object.keys(extra).length ? { app: extra } : {}) };
+    return { id: r.id, kind: r.kind, title: r.title, url: r.url, folderId: r.folderId, tags: [...r.tags], note: r.note, catalogId: r.catalogId, pinned: pinned.has(r.id), createdAt: new Date(r.createdAt).toISOString(), position: r.position, ...(typeof r.servicePosition === 'number' ? { servicePosition: r.servicePosition } : {}), ...(r.iconRef ? { iconRef: r.iconRef } : {}), ...(Object.keys(extra).length ? { app: extra } : {}) };
   });
   return { format: COLLECTION_FORMAT, version: COLLECTION_VERSION, exportedAt, folders: opts.onlyUsedFolders ? folders(s).filter((f) => used.has(f.id)) : folders(s), pins, items, icons };
 }

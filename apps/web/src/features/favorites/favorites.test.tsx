@@ -152,7 +152,8 @@ describe('添加收藏 has one primary action', () => {
     expect(screen.queryByRole('button', { name: '添加这个收藏' })).toBeNull();
     await user.click(screen.getByRole('button', { name: /返回手动填写/ }));
     expect((screen.getByRole('textbox', { name: /网址/ }) as HTMLInputElement).value).toBe('https://docs.example.org');
-  });
+    // Typed key by key into the whole dialog: about 2 s alone, more while the server suites run beside it.
+  }, 15_000);
 });
 
 describe('old links land on the same task', () => {

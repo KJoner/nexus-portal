@@ -20,6 +20,8 @@ export interface Row {
   icon_ref: string;
   extra: string;
   position: number;
+  /** v0.5 (SQLite v12 / PG v6): place in the 「服务」 list; null = never ordered there. */
+  service_position: number | null;
   version: number;
   field_versions: string;
   import_id: string | null;
@@ -70,6 +72,7 @@ function toItem(r: Row, pinned: Set<string>): Item {
     version: Number(r.version),
     pinned: pinned.has(r.id),
     position: Number(r.position),
+    servicePosition: r.service_position === null || r.service_position === undefined ? null : Number(r.service_position),
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
     deletedAt: r.deleted_at === null ? null : Number(r.deleted_at),
@@ -94,6 +97,7 @@ export function toApp(r: Row): AppEntry | null {
     categoryId: r.folder_id || LOCKED_CATEGORY.none,
     ...(r.catalog_id ? { catalogId: r.catalog_id } : {}),
     version: Number(r.version),
+    ...(r.service_position === null || r.service_position === undefined ? {} : { servicePosition: Number(r.service_position) }),
   });
   return parsed.success ? parsed.data : null;
 }
@@ -185,6 +189,8 @@ export interface ItemDraft {
   iconRef?: string;
   extra?: string;
   position?: number;
+  /** v0.5: place in the 「服务」 list (a restored backup's); null otherwise. */
+  servicePosition?: number | null;
   importId?: string | null;
   /** Kept from a backup being restored (NEX-06); otherwise now. */
   createdAt?: number;
@@ -337,6 +343,14 @@ export class ItemStore {
     return this.db.all<Row>('select * from items where owner_id = ? and deleted_at is null order by position, id', [owner]);
   }
 
+  /** v0.5: every live service (extra.kind = service) with what its order is made of (serviceOrder). */
+  async serviceRows(owner: string): Promise<{ id: string; folderId: string; position: number; servicePosition: number | null }[]> {
+    const rows = await this.db.all<Row>('select * from items where owner_id = ? and deleted_at is null', [owner]);
+    return rows
+      .filter((r) => favoriteAppFields(r.extra)?.kind === 'service')
+      .map((r) => ({ id: r.id, folderId: r.folder_id, position: Number(r.position), servicePosition: r.service_position === null || r.service_position === undefined ? null : Number(r.service_position) }));
+  }
+
   async countLive(owner: string): Promise<number> {
     return Number((await this.db.get<{ n: number }>('select count(*) as n from items where owner_id = ? and deleted_at is null', [owner]))!.n);
   }
@@ -357,8 +371,8 @@ export class ItemStore {
     const id = d.id ?? newItemId();
     const position = d.position ?? (await this.maxPosition(owner)) + 1;
     await this.db.run(
-      'insert into items (owner_id, id, kind, source, catalog_id, title, url, url_key, folder_id, tags, note, icon_ref, extra, position, version, field_versions, import_id, created_at, updated_at, deleted_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, null)',
-      [owner, id, d.kind, d.source, d.catalogId ?? null, d.title, d.url, itemUrlKey(d.url), d.folderId || LOCKED_CATEGORY.none, JSON.stringify(d.tags ?? []), d.note ?? '', d.iconRef ?? '', d.extra ?? '', position, '{}', d.importId ?? null, created, t],
+      'insert into items (owner_id, id, kind, source, catalog_id, title, url, url_key, folder_id, tags, note, icon_ref, extra, position, service_position, version, field_versions, import_id, created_at, updated_at, deleted_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, null)',
+      [owner, id, d.kind, d.source, d.catalogId ?? null, d.title, d.url, itemUrlKey(d.url), d.folderId || LOCKED_CATEGORY.none, JSON.stringify(d.tags ?? []), d.note ?? '', d.iconRef ?? '', d.extra ?? '', position, d.servicePosition ?? null, '{}', d.importId ?? null, created, t],
     );
     await this.change(owner, 'item', id, 1, 'upsert');
     return (await this.get(owner, id))!;
@@ -368,7 +382,7 @@ export class ItemStore {
    * Changes some columns of an item: one new version, the changed fields remember it (field-level
    * CAS for PATCH), one change record.
    */
-  async update(owner: string, id: string, set: Partial<Record<ItemField | 'extra' | 'position' | 'kind' | 'catalogId', unknown>>, action: 'upsert' | 'restore' = 'upsert', extraFields: readonly string[] = []): Promise<Item> {
+  async update(owner: string, id: string, set: Partial<Record<ItemField | 'extra' | 'position' | 'servicePosition' | 'kind' | 'catalogId', unknown>>, action: 'upsert' | 'restore' = 'upsert', extraFields: readonly string[] = []): Promise<Item> {
     const r = (await this.row(owner, id))!;
     const version = Number(r.version) + 1;
     const fields = parse<Record<string, number>>(r.field_versions, {});
@@ -379,7 +393,7 @@ export class ItemStore {
     if (action === 'restore') fields.restored = version;
     const cols: string[] = [];
     const vals: (string | number | null)[] = [];
-    const col: Record<string, string> = { title: 'title', url: 'url', folderId: 'folder_id', tags: 'tags', note: 'note', iconRef: 'icon_ref', extra: 'extra', position: 'position', kind: 'kind', catalogId: 'catalog_id' };
+    const col: Record<string, string> = { title: 'title', url: 'url', folderId: 'folder_id', tags: 'tags', note: 'note', iconRef: 'icon_ref', extra: 'extra', position: 'position', servicePosition: 'service_position', kind: 'kind', catalogId: 'catalog_id' };
     for (const [k, v] of Object.entries(set)) {
       if (v === undefined || !col[k]) continue;
       cols.push(`${col[k]} = ?`);
@@ -564,7 +578,7 @@ export class ItemStore {
       const row = rows.get(app.id);
       const position = positions.get(app.id);
       if (!row) {
-        await this.insert(owner, { id: app.id, kind: 'app', source: app.catalogId ? 'catalog' : 'manual', catalogId: app.catalogId ?? null, title: app.name, url: app.url, folderId: app.categoryId, note: app.description, extra: extraOf(app), position: position ?? tail++ });
+        await this.insert(owner, { id: app.id, kind: 'app', source: app.catalogId ? 'catalog' : 'manual', catalogId: app.catalogId ?? null, title: app.name, url: app.url, folderId: app.categoryId, note: app.description, extra: extraOf(app), position: position ?? tail++, servicePosition: app.servicePosition ?? null });
         changed = true;
         continue;
       }

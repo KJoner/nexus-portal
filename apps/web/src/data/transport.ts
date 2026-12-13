@@ -1,5 +1,7 @@
 import {
   applyOps,
+  type DownloadsResponse,
+  type ShortcutGrant,
   type BookmarkImportAnswer,
   type BookmarkImportPreview,
   type BookmarkImportRequest,
@@ -7,6 +9,9 @@ import {
   type CreateFavoritesRequest,
   type MoveItemsAnswer,
   type MoveItemsRequest,
+  type MovePinsAnswer,
+  type MovePinsRequest,
+  type MoveServicesRequest,
   type SaveFavoriteAnswer,
   type SaveFavoriteRequest,
   CLIENT_HEADER,
@@ -165,6 +170,10 @@ export interface ItemsTransport {
   saveFavorite(id: string, body: SaveFavoriteRequest): Promise<SaveFavoriteAnswer>;
   /** UI v2 (N2) 移动 / 排序: favorites, in this order, into a group after `afterId`. */
   moveItems(body: MoveItemsRequest): Promise<MoveItemsAnswer>;
+  /** v0.5 首页快捷方式排序: pinned favorites after `afterId` among the pins (order only). */
+  movePins(body: MovePinsRequest): Promise<MovePinsAnswer>;
+  /** v0.5 服务排序: services after `afterId` in the 「服务」 list (servicePosition only). */
+  moveServices(body: MoveServicesRequest): Promise<MoveItemsAnswer>;
   undoImport(importId: string, opId: string): Promise<{ removed: number; kept: number; unpinned?: number; removedFolders?: number; keptFolders?: number }>;
   /** NEX-06: 恢复 a Nexus collection backup (dryRun = the preview; basis = the preview's revision). */
   restoreCollection(body: { opId: string; file: unknown; duplicates: RestoreDuplicates; dryRun: boolean; basis?: number }): Promise<RestoreAnswer>;
@@ -278,6 +287,8 @@ export const httpTransport: Transport = {
     createFavorites: (body) => request('/api/v2/favorites', { method: 'POST', body: JSON.stringify(body) }, 20_000),
     saveFavorite: (id, body) => request(`/api/v2/favorites/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
     moveItems: (body) => request('/api/v2/items/move', { method: 'POST', body: JSON.stringify(body) }),
+    movePins: (body) => request('/api/v2/order/pins', { method: 'POST', body: JSON.stringify(body) }),
+    moveServices: (body) => request('/api/v2/order/services', { method: 'POST', body: JSON.stringify(body) }),
     undoImport: (importId, opId) => request(`/api/v2/import/${encodeURIComponent(importId)}/undo`, { method: 'POST', body: JSON.stringify({ opId }) }),
     restoreCollection: (body) => request('/api/v2/import/collection', { method: 'POST', body: JSON.stringify(body) }, 120_000),
     exportAll: () => request('/api/v2/export', {}, 60_000),
@@ -311,6 +322,26 @@ export const httpTransport: Transport = {
     es.onerror = () => es.readyState === EventSource.CLOSED && onClosed();
     return () => es.close();
   },
+};
+
+/** A group of the signed-in account (GET /api/v2/folders). */
+export interface AccountFolder {
+  id: string;
+  label: string;
+  locked: boolean;
+  parentId: string | null;
+}
+
+/**
+ * v0.5 下载中心 and 收藏到 Nexus: always this server's, whichever collection the page shows (like
+ * identity.ts) — the page is public, and a 快捷指令 saves into the account, not into this browser.
+ */
+export const downloadsApi = {
+  info: () => request<DownloadsResponse>('/api/v2/downloads'),
+  /** The account's groups, for where a 快捷指令 saves. */
+  folders: async () => (await request<{ folders: AccountFolder[] }>('/api/v2/folders')).folders,
+  createShortcut: (body: { name?: string; folderId?: string | null }) => request<ShortcutGrant>('/api/devices/shortcut', { method: 'POST', body: JSON.stringify(body) }),
+  setShortcutFolder: (id: string, folderId: string | null) => request<DeviceInfo[]>(`/api/devices/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ folderId }) }),
 };
 
 /** In-memory server for tests: same reducer, same idempotency rule as the real one. */

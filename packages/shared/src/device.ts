@@ -15,7 +15,7 @@ export const PAIR_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKMNPQR
  * What a paired device may do (v0.4). Tokens issued before v0.4 hold `config:read` only and are never
  * upgraded silently: more requires a new pairing that the signed-in user approves.
  */
-export const DEVICE_SCOPES = ['config:read', 'items:read', 'items:write', 'pins:write'] as const;
+export const DEVICE_SCOPES = ['config:read', 'items:read', 'items:write', 'pins:write', 'items:add'] as const;
 export type DeviceScope = (typeof DEVICE_SCOPES)[number];
 export const isDeviceScope = (s: string): s is DeviceScope => (DEVICE_SCOPES as readonly string[]).includes(s);
 
@@ -25,7 +25,40 @@ export const DEVICE_SCOPE_LABELS: Record<DeviceScope, string> = {
   'items:read': '读取我的收藏',
   'items:write': '添加、编辑和删除我的收藏',
   'pins:write': '固定或取消固定到首页',
+  // v0.5 (iOS 快捷指令「收藏到 Nexus」): add only — it can neither read nor change what is saved.
+  'items:add': '只能添加收藏（不能读取、修改或删除）',
 };
+
+/**
+ * v0.5: what a device token belongs to. `extension`: the browser extension (paired; every token
+ * from before v0.5). `shortcut`: an iOS 快捷指令 「收藏到 Nexus」 — issued on the 下载中心 page to
+ * the signed-in account, scope `items:add` only, saving into `folderId` (null: 未分组).
+ */
+export type DeviceKind = 'extension' | 'shortcut';
+
+/** At most this many 快捷指令 authorizations per account (each phone or iPad has one). */
+export const MAX_SHORTCUT_DEVICES = 10;
+
+/** POST /api/devices/shortcut — a new 快捷指令 authorization (the token is shown once). */
+export interface ShortcutGrant {
+  device: DeviceInfo;
+  token: string;
+}
+
+/**
+ * POST /api/v2/quick-save — what 收藏到 Nexus answers, every time with a sentence to show as it is
+ * (the shortcut displays `message`). `created`: saved now; `exists`: that address was saved before
+ * (nothing changed). Errors use the v2 error shape, which also carries `message`.
+ */
+export interface QuickSaveAnswer {
+  ok: true;
+  result: 'created' | 'exists';
+  message: string;
+  title: string;
+  url: string;
+  /** Where it is: 「工作 / 开发」 or 未分组. */
+  group: string;
+}
 
 export interface DeviceInfo {
   id: string;
@@ -40,6 +73,10 @@ export interface DeviceInfo {
    */
   revokedAt?: string | null;
   revokedReason?: string | null;
+  /** v0.5; absent from older servers (an extension). */
+  kind?: DeviceKind;
+  /** v0.5, 快捷指令 only: the group it saves into (null: 未分组). */
+  folderId?: string | null;
 }
 
 /** POST /api/pair/start {name} */

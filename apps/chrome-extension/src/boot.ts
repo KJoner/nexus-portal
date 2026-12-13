@@ -45,7 +45,7 @@ export async function boot(): Promise<{ space: ExtSpace; state: ExtState }> {
   if (space === 'local') {
     const t = extLocal();
     setLocalTransport(t);
-    configureHost({ readOnly: false, useImage: localImageHook(t.store), useWallpaperFile: localWallpaperHook(t.store), localWhere: '此扩展', connectAccount: () => void ext.runtime.openOptionsPage() });
+    configureHost({ readOnly: false, useImage: localImageHook(t.store), useWallpaperFile: localWallpaperHook(t.store), localWhere: '此扩展', connectAccount: () => void ext.runtime.openOptionsPage(), downloads: false });
     useConfigStore.setState({ space: 'local', account: null, verified: false });
     // The pairing (if any) is read for the options and the popup; nothing of the account is shown.
     const [state] = await Promise.all([load({ show: false }), startLocal(t)]);
@@ -55,7 +55,7 @@ export async function boot(): Promise<{ space: ExtSpace; state: ExtState }> {
     });
     return { space, state };
   }
-  configureHost({ readOnly: true, useImage, useWallpaperFile, prefetchWallpaper, localWhere: '此扩展' });
+  configureHost({ readOnly: true, useImage, useWallpaperFile, prefetchWallpaper, localWhere: '此扩展', downloads: false });
   useConfigStore.setState({ space: 'account' });
   setTransport(extensionTransport(area, fetchImpl));
   const [state] = await Promise.all([load({ show: true }), loadAssets({ server: () => useExt.getState().server, fetch: fetchImpl, now: Date.now })]);

@@ -1,4 +1,4 @@
-import { descendantIds, groupPath, heightOf, hostOf, LOCKED_CATEGORY, matchApp, parentProblem, siblingNameTaken, UNFILED, type AppEntry, type Category, type Item, type PinyinFn } from '@nexus/shared';
+import { descendantIds, groupPath, heightOf, hostOf, LOCKED_CATEGORY, matchApp, parentProblem, serviceOrder, siblingNameTaken, UNFILED, type AppEntry, type Category, type Item, type PinyinFn } from '@nexus/shared';
 
 /**
  * 我的收藏的视图 (UI v2 · spec 02 N2, 03 §4–§5): which favorites a view shows, how many, in which
@@ -99,8 +99,9 @@ export function matches(i: Item, q: string, pinyin: PinyinFn | null): boolean {
 export const byPosition = (a: Item, b: Item) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
- * The order a view shows. 名称 / 最近添加 / 最近修改 are views only — never written. In views made of
- * several groups the manual order is: group by group (in tree order), then the group's own order.
+ * The order a view shows. 名称 / 最近添加 / 最近修改 are views only — never written. Manual order:
+ * 首页快捷方式 the pins, 服务 the services' own order (v0.5, serviceOrder), and views made of several
+ * groups group by group (in tree order), then the group's own order.
  */
 export function sortItems(list: Item[], mode: SortMode, ctx: { pins: readonly string[]; categories: readonly Category[]; view: View }): Item[] {
   const out = [...list];
@@ -111,13 +112,28 @@ export function sortItems(list: Item[], mode: SortMode, ctx: { pins: readonly st
     const at = new Map(ctx.pins.map((id, k) => [id, k]));
     return out.sort((a, b) => (at.get(a.id) ?? 1e9) - (at.get(b.id) ?? 1e9));
   }
+  if (ctx.view.kind === 'services') return serviceOrder(out, ctx.categories);
   const rank = new Map<string, number>();
   ctx.categories.forEach((c, k) => rank.set(c.id, k));
   return out.sort((a, b) => (rank.get(a.folderId) ?? 1e6) - (rank.get(b.folderId) ?? 1e6) || byPosition(a, b));
 }
 
-/** Manual ordering is possible where the order belongs to one group (spec 03 §5). */
-export const canReorder = (v: View, mode: SortMode, query: string, withSub: boolean) => mode === 'manual' && !query.trim() && (v.kind === 'unfiled' || (v.kind === 'group' && !withSub));
+/**
+ * Manual ordering is possible where the view has an order of its own (spec 03 §5): one group (or
+ * 未分组), and — v0.5 — 首页快捷方式 (the pins) and 服务 (the services' order). 全部收藏 and a group
+ * shown with its subgroups mix several orders: nothing to reorder there.
+ */
+export const canReorder = (v: View, mode: SortMode, query: string, withSub: boolean) => mode === 'manual' && !query.trim() && (v.kind === 'unfiled' || v.kind === 'pinned' || v.kind === 'services' || (v.kind === 'group' && !withSub));
+
+/** Which order a reorder in this view writes (v0.5: the three never write each other). */
+export type OrderOf = { kind: 'group'; folderId: string } | { kind: 'pins' } | { kind: 'services' };
+export function orderOf(v: View): OrderOf | null {
+  if (v.kind === 'group') return { kind: 'group', folderId: v.id };
+  if (v.kind === 'unfiled') return { kind: 'group', folderId: UNFILED };
+  if (v.kind === 'pinned') return { kind: 'pins' };
+  if (v.kind === 'services') return { kind: 'services' };
+  return null;
+}
 
 /**
  * The favorite a dragged block lands right after (null: first) — the `afterId` of moveItems, the

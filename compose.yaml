@@ -29,6 +29,8 @@ services:
       NEXUS_COOKIE_SECURE: ${NEXUS_COOKIE_SECURE:-auto}
       NEXUS_UNSPLASH_ACCESS_KEY: ${NEXUS_UNSPLASH_ACCESS_KEY:-}
       NEXUS_LITESYNC_URL: ${NEXUS_LITESYNC_URL:-}
+      # v0.5 下载中心：「收藏到 Nexus」快捷指令的 iCloud 链接（留空显示手动创建步骤）
+      NEXUS_SHORTCUT_URL: ${NEXUS_SHORTCUT_URL:-}
       # v0.4 公开部署（多账号）：统一身份 + PostgreSQL，见 infra/identity/README.md。
       # 全部留空 = 自托管单用户（SQLite + 访问密码），与以前一样。
       NEXUS_PUBLIC_URL: ${NEXUS_PUBLIC_URL:-}

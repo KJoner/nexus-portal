@@ -1,6 +1,6 @@
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { AppSchema, DEVICE_SCOPE_LABELS, DEVICE_TOKEN, isDeviceScope, OpBatchSchema, OpError, PAIR_CODE, validateApp, type CatalogResponse, type ConfigResponse, type DeviceScope, type AdminRevocationStatus, type LogoutAllResponse, type RevocationStatusResponse, type RevokeEverywhereResponse, type WallpaperSourcesResponse, CONFLICT_CODES, CONFLICT_HTTP_CODE } from '@nexus/shared';
+import { AppSchema, DEVICE_SCOPE_LABELS, DEVICE_TOKEN, isDeviceScope, LOCKED_CATEGORY, OpBatchSchema, type DownloadsResponse, type ShortcutGrant, OpError, PAIR_CODE, validateApp, type CatalogResponse, type ConfigResponse, type DeviceScope, type AdminRevocationStatus, type LogoutAllResponse, type RevocationStatusResponse, type RevokeEverywhereResponse, type WallpaperSourcesResponse, CONFLICT_CODES, CONFLICT_HTTP_CODE } from '@nexus/shared';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
-import { PairingError, type DeviceAuth, type Devices, type Pairings } from './auth/devices';
+import { PairingError, ShortcutRefused, type DeviceAuth, type Devices, type Pairings } from './auth/devices';
 import { LoginIntents, safeReturnTo } from './auth/intents';
 import { OidcError, type Oidc } from './auth/oidc';
 import type { IdentityStatus } from './auth/identity-status';
@@ -22,6 +22,8 @@ import type { ConfigRepo } from './config/repo';
 import { LEGACY_ADMIN_ID } from './db';
 import type { Env } from './env';
 import type { HealthChecker } from './health/checker';
+import { pageTitleFetcher, type TitleFetcher } from './net/title';
+import { loadDownloads, type Downloads } from './downloads/downloads';
 import { apiError, csrf, headers, isHttps, opConflict, quotaExceeded, rateLimited, v2Error } from './http/security';
 import { RateLimiter, type LimitKind } from './http/limits';
 import { DEFAULT_QUOTAS, QuotaExceededError } from './quota-types';
@@ -72,6 +74,10 @@ export interface Deps {
   identity?: IdentityStatus | null;
   /** How often an open event stream re-checks its session (ADR-019 §2.6: 15 s; tests shorten it). */
   sseRecheckMs?: number;
+  /** v0.5 收藏到 Nexus: reads a shared page's title (default: public addresses only, like wallpaper imports). */
+  pageTitle?: TitleFetcher;
+  /** v0.5 下载中心 (default: read from env.downloadsDir / env.shortcutUrl). */
+  downloads?: Downloads;
   now?: () => number;
 }
 
@@ -92,6 +98,13 @@ const LoginSchema = z.object({ password: z.string().min(1).max(256) });
 const PairStartSchema = z.object({ name: z.string().trim().min(1).max(60), scopes: z.array(z.string().max(32)).max(8).optional() });
 const PairPollSchema = z.object({ pairId: z.string().min(1).max(64), secret: z.string().min(1).max(128) });
 const DecideSchema = z.object({ approve: z.boolean(), scopes: z.array(z.string().max(32)).max(8).optional() });
+/** v0.5 收藏到 Nexus: a new 快捷指令 authorization (name shown in the device list; group it saves into). */
+const ShortcutGrantSchema = z.object({ name: z.string().trim().min(1).max(60).optional(), folderId: z.string().min(1).max(64).nullable().optional() });
+const ShortcutFolderSchema = z.object({ folderId: z.string().min(1).max(64).nullable() });
+/** The one path a 快捷指令 calls (see registerItemsApi): token only, never a session. */
+const QUICK_SAVE = '/api/v2/quick-save';
+/** A sensible name for a 快捷指令 authorization from the browser that created it. */
+const shortcutName = (ua: string) => (/iPad/.test(ua) ? '收藏到 Nexus · iPad' : /iPhone/.test(ua) ? '收藏到 Nexus · iPhone' : '收藏到 Nexus · 快捷指令');
 /** OIDC sessions are re-checked with the identity provider this often… */
 const REVALIDATE_MS = 5 * 60_000;
 /** …and survive an unreachable provider this long before they end. */
@@ -108,6 +121,7 @@ export function createApp(deps: Deps) {
   const { env, repo, auth, users, intents, oidc = null, secrets, limiter, devices, pairings, wallpapers, icons, health, iconProxy, linkwarden, suggestFetch, sources, mail = null } = deps;
   const limits = deps.limits ?? new RateLimiter();
   const catalog = deps.catalog ?? new CatalogService({ litesyncUrl: env.litesyncUrl ?? null });
+  const downloads = deps.downloads ?? loadDownloads(env.downloadsDir ?? null, env.shortcutUrl ?? null);
   const now = deps.now ?? Date.now;
   const revocations = deps.revocations ?? new Revocations({ db: repo.db, users, devices, pairings, oidc, secrets, now });
   const identity = deps.identity ?? null;
@@ -148,7 +162,7 @@ export function createApp(deps: Deps) {
   };
 
   const configResponse = async (ownerId: string): Promise<ConfigResponse> => ({ ...(await repo.snapshot(ownerId)), wallpapers: await wallpapers.list(ownerId) });
-  const notify = async (user: User, key: string, template: 'device-authorized' | 'signed-out-everywhere' | 'signed-out-all-products', data: Record<string, string> = {}) => {
+  const notify = async (user: User, key: string, template: 'device-authorized' | 'shortcut-authorized' | 'signed-out-everywhere' | 'signed-out-all-products', data: Record<string, string> = {}) => {
     if (!mail || !user.email || !user.emailVerified) return;
     await mail.enqueue(key, template, user.email, data).catch((e) => console.error('[nexus] 邮件入队失败', e));
   };
@@ -268,6 +282,8 @@ export function createApp(deps: Deps) {
     };
   app.use('/api/v2/catalog', byClient('public'));
   app.use('/api/v2/auth/options', byClient('public'));
+  app.use('/api/v2/downloads', byClient('public'));
+  app.use('/downloads/*', byClient('public'));
   app.use('/api/pair/poll', byClient('public'));
   app.use('/api/internal/*', byClient('internal'));
   app.use('/auth/login', byClient('auth'));
@@ -301,6 +317,23 @@ export function createApp(deps: Deps) {
       if (e instanceof CatalogCursorError) return v2Error(c, 400, 'INVALID_CURSOR', e.message);
       throw e;
     }
+  });
+
+  // ── v0.5 下载中心: public (the page works signed out), the same for every visitor ──
+  app.get('/api/v2/downloads', (c) => {
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(downloads.info satisfies DownloadsResponse);
+  });
+  /** The install packages this deployment ships (only the names its manifest lists). */
+  app.get('/downloads/:name', (c) => {
+    const f = downloads.file(c.req.param('name'));
+    if (!f) return c.text('未找到', 404);
+    c.header('Content-Type', 'application/zip');
+    c.header('Content-Length', String(f.size));
+    c.header('Content-Disposition', `attachment; filename="${c.req.param('name')}"`);
+    // The version is in the name: a new release is a new address.
+    c.header('Cache-Control', 'public, max-age=31536000, immutable');
+    return c.body(Readable.toWeb(createReadStream(f.path)) as ReadableStream);
   });
 
   // ── Auth ────────────────────────────────────────────────────────────────
@@ -509,17 +542,29 @@ export function createApp(deps: Deps) {
   app.all('/api/sync/*', (c) => apiError(c, 404, 'not_found', '接口不存在'));
 
   // 我的收藏 v2 (契约 §6): a paired device may call these with its own token, within its scopes.
-  const ITEMS_API = /^\/api\/v2\/(items|pins|snapshot|changes|folders)(\/|$)/;
+  // v0.5: and the iOS 快捷指令 「收藏到 Nexus」 (QUICK_SAVE), which has nothing but its token.
+  const ITEMS_API = /^\/api\/v2\/(items|pins|snapshot|changes|folders|quick-save)(\/|$)/;
   app.use('/api/v2/*', async (c, next) => {
     const header = c.req.header('authorization');
+    const quick = c.req.path === QUICK_SAVE;
+    // csrf() lets QUICK_SAVE through without the client header: so no session may ever be used here.
+    if (quick && !header) return v2Error(c, 401, 'SHORTCUT_UNAUTHORIZED', '缺少授权码：请到 Nexus「下载中心」生成授权码，再填到快捷指令里');
     if (!header || !ITEMS_API.test(c.req.path)) return next();
-    const token = /^Bearer (\S+)$/.exec(header)?.[1];
+    const revoked = quick ? '授权码无效或已被撤销：请到 Nexus「下载中心」重新生成授权码，再在快捷指令里替换' : '此设备的授权已失效或已被撤销，请在扩展中重新连接';
+    const token = /^Bearer (\S+)$/.exec(header.trim())?.[1];
     const device = token && DEVICE_TOKEN.test(token) ? await devices.validate(token) : null;
     const user = device ? await users.get(device.ownerId) : null;
-    if (!device || !user || user.disabled) return v2Error(c, 401, 'DEVICE_REVOKED', '此设备的授权已失效或已被撤销，请在扩展中重新连接');
+    if (!device || !user || user.disabled) return v2Error(c, 401, 'DEVICE_REVOKED', revoked);
     const verdict = identity ? await identity.check(user, 'device') : 'ok';
-    if (verdict === 'revoked') return v2Error(c, 401, 'DEVICE_REVOKED', '此设备的授权已失效或已被撤销，请在扩展中重新连接');
+    if (verdict === 'revoked') return v2Error(c, 401, 'DEVICE_REVOKED', revoked);
     if (verdict === 'unavailable') return identityUnavailable(c);
+    // A 快捷指令 token adds favorites and nothing else: no other v2 path, whatever its scopes say.
+    if (device.kind === 'shortcut' && !quick) return v2Error(c, 403, 'SCOPE_REQUIRED', '快捷指令的授权码只能添加收藏');
+    if (quick) {
+      // TN-07: each 快捷指令 its own allowance, besides the account's.
+      const wait = limits.take('write', `device:${device.id}`);
+      if (wait) return rateLimited(c, wait, 'write', `分享得太快了，请 ${wait} 秒后再试`);
+    }
     c.set('device', device);
     c.set('user', user);
     c.set('viaDevice', true);
@@ -609,7 +654,10 @@ export function createApp(deps: Deps) {
   const adminOnly: MiddlewareHandler<{ Variables: Vars }> = async (c, next) => (c.get('user').isAdmin ? next() : apiError(c, 403, 'admin_only', '仅管理员可用'));
 
   // ── 我的收藏 (v2) ────────────────────────────────────────────────────────
-  registerItemsApi(app, { db: repo.db, repo, secrets, icons, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items) });
+  // 收藏到 Nexus reads a shared page's title from the internet: a `fetch` token of the account first.
+  const pageTitle = deps.pageTitle ?? pageTitleFetcher(sources.importPolicy);
+  const fetchTitle = async (ownerId: string, url: string) => (limits.take('fetch', `acct:${ownerId}`) ? null : pageTitle(url));
+  registerItemsApi(app, { db: repo.db, repo, secrets, icons, fetchTitle, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items) });
 
   // ── Account (v2) ────────────────────────────────────────────────────────
   app.get('/api/v2/me', async (c) => {
@@ -760,6 +808,39 @@ export function createApp(deps: Deps) {
   app.get('/api/devices', async (c) => c.json(await devices.list(me(c).id)));
 
   app.delete('/api/devices/:id', async (c) => ((await devices.revoke(me(c).id, c.req.param('id'))) ? c.json(await devices.list(me(c).id)) : apiError(c, 404, 'not_found', '设备不存在')));
+
+  /**
+   * v0.5 收藏到 Nexus: a 快捷指令 authorization for the signed-in account, made on the 下载中心 page
+   * (no pairing: the person is signed in right there). `items:add` only, saving into `folderId`
+   * (null / absent: 未分组). The token is in this answer only — it is never shown again.
+   */
+  app.post('/api/devices/shortcut', bodyLimit({ maxSize: 1024 }), async (c) => {
+    const body = ShortcutGrantSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return apiError(c, 400, 'invalid', '请求格式不正确');
+    const u = me(c);
+    const folderId = body.data.folderId ?? null;
+    if (folderId && folderId !== LOCKED_CATEGORY.none && !(await repo.snapshot(u.id)).config.categories.some((k) => k.id === folderId)) return apiError(c, 400, 'invalid', '分组不存在');
+    const ua = c.req.header('user-agent') ?? '';
+    const name = body.data.name ?? shortcutName(ua);
+    try {
+      const grant = await devices.createShortcut(u.id, u.authEpoch, name, ua, folderId === LOCKED_CATEGORY.none ? null : folderId);
+      await notify(u, `shortcut-authorized:${grant.device.id}`, 'shortcut-authorized', { device: name });
+      return c.json(grant satisfies ShortcutGrant, 201);
+    } catch (e) {
+      if (e instanceof ShortcutRefused) return e.code === 'limit' ? apiError(c, 422, 'quota_exceeded', e.message) : apiError(c, 401, 'session_ended', e.message);
+      throw e;
+    }
+  });
+
+  /** v0.5: change the group a 快捷指令 saves into (null: 未分组). */
+  app.patch('/api/devices/:id', bodyLimit({ maxSize: 1024 }), async (c) => {
+    const body = ShortcutFolderSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return apiError(c, 400, 'invalid', '请求格式不正确');
+    const u = me(c);
+    const folderId = body.data.folderId === LOCKED_CATEGORY.none ? null : body.data.folderId;
+    if (folderId && !(await repo.snapshot(u.id)).config.categories.some((k) => k.id === folderId)) return apiError(c, 400, 'invalid', '分组不存在');
+    return (await devices.setShortcutFolder(u.id, c.req.param('id'), folderId)) ? c.json(await devices.list(u.id)) : apiError(c, 404, 'not_found', '快捷指令授权不存在');
+  });
 
   app.get('/api/devices/pairing/:code', (c) => {
     const code = c.req.param('code').toUpperCase();

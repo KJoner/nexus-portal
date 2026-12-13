@@ -127,6 +127,8 @@ export function localTransport(opts: LocalTransportOptions): LocalTransport {
     createFavorites: (body) => run((s) => localItems.createFavorites(s, body, now())),
     saveFavorite: (id, body) => run((s) => localItems.saveFavorite(s, id, body, now())),
     moveItems: (body) => run((s) => localItems.moveItems(s, body, now())),
+    movePins: (body) => run((s) => localItems.movePins(s, body, now())),
+    moveServices: (body) => run((s) => localItems.moveServices(s, body, now())),
     undoImport: (importId, opId) => run((s) => localItems.undoImport(s, importId, opId, now())),
     restoreCollection: (body) =>
       run((s, a) =>

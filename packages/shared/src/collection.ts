@@ -22,7 +22,8 @@ import { canonicalUrl } from './url';
  *  - version 3 (UI v2 · v12.0.3 N2): `parentId` per folder (the group tree; folders in sibling
  *    order), items keep `position` (their order within a group), `pins` the home order, `app` the
  *    advanced fields and the catalog version. Versions 1 and 2 still restore: their folders become
- *    root groups.
+ *    root groups. v0.5 adds an optional `servicePosition` per item (the 「服务」 order) without a
+ *    new version: older releases ignore it, and backups without it restore as before.
  * Anything newer is refused (UNSUPPORTED_VERSION) rather than half-read.
  */
 export const COLLECTION_FORMAT = 'nexus-collection';
@@ -58,6 +59,8 @@ interface FileEntry {
   createdAt: number | null;
   iconRef: string;
   app: Record<string, unknown> | null;
+  /** v0.5: its place in the 「服务」 list (absent in older backups). */
+  servicePosition: number | null;
 }
 
 function readEntry(raw: unknown): FileEntry | null {
@@ -81,6 +84,7 @@ function readEntry(raw: unknown): FileEntry | null {
     createdAt: Number.isFinite(created) && created > 0 ? created : null,
     iconRef: typeof r.iconRef === 'string' ? r.iconRef.slice(0, 256) : '',
     app: r.app && typeof r.app === 'object' && !Array.isArray(r.app) ? (r.app as Record<string, unknown>) : null,
+    servicePosition: typeof r.servicePosition === 'number' && Number.isFinite(r.servicePosition) ? r.servicePosition : null,
   };
 }
 
@@ -113,6 +117,8 @@ export interface PlannedItem {
   app: AppEntry | null;
   /** Its uploaded icon (PNG / WebP / SVG bytes and the data URL they came from), to be stored under a new id. */
   icon: { data: Uint8Array; dataUrl: string } | null;
+  /** v0.5: its place in the 「服务」 list, as the backup had it (null: never ordered). */
+  servicePosition: number | null;
 }
 
 export interface RestorePlan {
@@ -152,7 +158,7 @@ const decodePng = (data: string): Uint8Array | null => {
 
 /** What an app entry stores besides the item's own columns (service kind, LAN address, health…). */
 export function extraOf(app: AppEntry): string {
-  const { id: _id, name: _name, url: _url, categoryId: _c, catalogId: _k, version: _v, ...rest } = app;
+  const { id: _id, name: _name, url: _url, categoryId: _c, catalogId: _k, version: _v, servicePosition: _s, ...rest } = app;
   return JSON.stringify(rest);
 }
 
@@ -295,7 +301,7 @@ export function planRestore(file: CollectionFile, basis: RestoreBasis, duplicate
         plan.iconsMissing++;
       }
     }
-    plan.create.push({ id, fileId: e.fileId, kind: e.kind, title: e.title, url: e.url, folderId, tags: e.tags, note: e.note, catalogId: e.catalogId, createdAt: e.createdAt, iconRef: e.iconRef, app: app ? { ...app.entry, id } : null, icon });
+    plan.create.push({ id, fileId: e.fileId, kind: e.kind, title: e.title, url: e.url, folderId, tags: e.tags, note: e.note, catalogId: e.catalogId, createdAt: e.createdAt, iconRef: e.iconRef, app: app ? { ...app.entry, id } : null, icon, servicePosition: e.servicePosition });
     plan.kinds[e.kind]++;
   }
 

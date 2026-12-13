@@ -421,6 +421,15 @@ export const MIGRATIONS: readonly string[] = [
   -- Never a key: accounts stay matched by (issuer, subject); a name, nickname or e-mail joins nothing.
   alter table users add column username text not null default '';
   `,
+  `
+  -- v12 (v0.5): the 「服务」 list's own manual order (null: never ordered there — after the ordered
+  -- ones, in the order the groups give), independent of an item's position in its group and of the
+  -- pins. And what kind of device a token belongs to: a browser extension (every token before v0.5)
+  -- or an iOS 快捷指令 (收藏到 Nexus: may only add, into folder_id — null: 未分组).
+  alter table items add column service_position double precision;
+  alter table devices add column kind text not null default 'extension';
+  alter table devices add column folder_id text;
+  `,
 ];
 
 /**
@@ -719,6 +728,12 @@ export const PG_MIGRATIONS: readonly string[] = [
   `
   -- v5 (UI v2 · v12.0.3 I1): see SQLite v11.
   alter table users add column username text not null default '';
+  `,
+  `
+  -- v6 (v0.5): see SQLite v12.
+  alter table items add column service_position double precision;
+  alter table devices add column kind text not null default 'extension';
+  alter table devices add column folder_id text;
   `,
 ];
 

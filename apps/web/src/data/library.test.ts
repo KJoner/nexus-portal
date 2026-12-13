@@ -112,6 +112,12 @@ class FakeItems implements ItemsTransport {
   async moveItems(): Promise<never> {
     throw new Error('not used');
   }
+  async movePins(): Promise<never> {
+    throw new Error('not used');
+  }
+  async moveServices(): Promise<never> {
+    throw new Error('not used');
+  }
   async restoreCollection(): Promise<never> {
     throw new HttpError(501, 'not_in_test', '');
   }

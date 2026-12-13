@@ -10,7 +10,8 @@ import { canonicalUrl } from './url';
 export const ITEM_LIMITS = { title: 200, note: 2000, tags: 20, tag: 32, url: 2048 } as const;
 
 export type ItemKind = 'app' | 'page';
-export type ItemSource = 'manual' | 'catalog' | 'extension' | 'import' | 'legacy';
+/** v0.5 `shortcut`: saved by the iOS 快捷指令 「收藏到 Nexus」. */
+export type ItemSource = 'manual' | 'catalog' | 'extension' | 'import' | 'legacy' | 'shortcut';
 
 export interface Item {
   id: string;
@@ -28,6 +29,12 @@ export interface Item {
   version: number;
   pinned: boolean;
   position: number;
+  /**
+   * v0.5: the favorite's place in the 「服务」 list (only compared among services; null = never
+   * ordered there: after the ordered ones, in the order derived from the groups). Independent of
+   * `position` (its group) and of the pins (the home page).
+   */
+  servicePosition?: number | null;
   createdAt: number;
   updatedAt: number;
   /** Set when deleted (a tombstone): restore is a separate, explicit operation. */

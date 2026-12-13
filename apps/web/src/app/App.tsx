@@ -1,5 +1,5 @@
 import { defaultConfig } from '@nexus/shared';
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { toast } from '../components/toast-store';
 import { onSyncRejected, startLocal, startSync, useConfigStore } from '../data/config-store';
@@ -18,6 +18,7 @@ import { ThemeRoot } from '../lib/theme';
 
 const SettingsPage = lazy(() => import('../features/settings/SettingsPage'));
 const ConnectPage = lazy(() => import('../features/account/ConnectPage'));
+const DownloadsPage = lazy(() => import('../features/downloads/DownloadsPage'));
 
 /**
  * v0.5 (U1): which collection this page shows is decided before the first render (workspace.ts).
@@ -39,6 +40,8 @@ const router = createBrowserRouter([
   { path: '/library', element: <LegacyLibraryRedirect /> },
   { path: '/catalog', element: <LegacyCatalogRedirect /> },
   { path: '/account/connect', element: lazyPage(<ConnectPage />) },
+  // v0.5 下载中心: public — SpaceGate lets it through signed out (PUBLIC_PATHS).
+  { path: '/downloads', element: lazyPage(<DownloadsPage />) },
   { path: '*', element: <HomePage /> },
 ]);
 
@@ -84,9 +87,17 @@ function returnFromSignIn(): void {
   history.replaceState(null, '', `${intent?.from ?? location.pathname}${rest ? `?${rest}` : ''}`);
 }
 
+/**
+ * Pages anyone may open: no collection, no sign-in needed to read them (v0.5 下载中心). The gate
+ * still starts the collection behind them, so going back home is instant for someone signed in.
+ */
+const PUBLIC_PATHS = new Set(['/downloads']);
+const usePathname = () => useSyncExternalStore((cb) => router.subscribe(cb), () => router.state.location.pathname);
+
 function SpaceGate({ children }: { children: ReactNode }) {
   const auth = useConfigStore((s) => s.auth);
   const ready = useConfigStore((s) => s.ready);
+  const open = PUBLIC_PATHS.has(usePathname().replace(/\/+$/, '') || '/');
   useEffect(() => {
     onSyncRejected((msg) => toast({ msg, tone: 'error' }));
     if (SPACE === 'local') {
@@ -100,6 +111,7 @@ function SpaceGate({ children }: { children: ReactNode }) {
     const notice = takeNotice();
     if (notice) setTimeout(() => toast({ msg: notice, tone: 'ok' }), 400);
   }, []);
+  if (open) return children;
   // An account whose sign-in ended: its collection stays hidden (and its unsent changes kept for it).
   if (SPACE === 'account' && auth === 'anonymous') return <LoginPage reauth />;
   if (!ready) return <BootScreen />;

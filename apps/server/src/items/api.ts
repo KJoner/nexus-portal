@@ -8,7 +8,15 @@ import {
   FavoriteRefused,
   favoriteConflicts,
   MoveItemsSchema,
+  movePinsOrder,
+  MovePinsSchema,
+  MoveServicesSchema,
+  fallbackTitle,
+  groupPath,
   newGroupId,
+  readQuickSave,
+  type QuickSaveAnswer,
+  placeServices,
   placeInGroup,
   planBookmarkTree,
   planFavoriteUpdate,
@@ -65,6 +73,11 @@ export interface ItemsApiDeps {
   itemLimit: (user: User) => number | null;
   /** Uploaded icons: a backup carries them, a restore stores them for the account (NEX-06). */
   icons?: IconStore;
+  /**
+   * v0.5 收藏到 Nexus: the title of a page shared without one (guarded fetch, limited per account).
+   * Absent or null: the host name is used.
+   */
+  fetchTitle?: (ownerId: string, url: string) => Promise<string | null>;
   now?: () => number;
 }
 
@@ -570,6 +583,120 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
     }
   });
 
+  /**
+   * v0.5 首页快捷方式排序 (MovePinsSchema): the pinned favorites, in this order, right after `afterId`
+   * among the pins. Order only — nothing is pinned or unpinned, no group changes. Sessions only (not
+   * under ITEMS_API: a device keeps the pin interfaces it had).
+   */
+  app.post('/api/v2/order/pins', bodyLimit({ maxSize: 8 * 1024 }), async (c) => {
+    try {
+      const req = await body(c, MovePinsSchema);
+      return await write(c, req.opId, ['move-pins', req], async () => {
+        const ownerId = owner(c);
+        const next = movePinsOrder(await store.pinnedIds(ownerId), req.ids, req.afterId);
+        let pins: string[];
+        try {
+          pins = await store.writePins(ownerId, next);
+        } catch (e) {
+          return pinError(e);
+        }
+        return { status: 200, body: { pins: pins!, ownerRevision: 0 } };
+      });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  /**
+   * v0.5 服务排序 (MoveServicesSchema): the services, in this order, right after `afterId` in the
+   * 「服务」 list. Writes servicePosition only — the order inside groups and the pins are untouched.
+   * Services never ordered before get their place the first time (in the order shown until then).
+   */
+  app.post('/api/v2/order/services', bodyLimit({ maxSize: 32 * 1024 }), async (c) => {
+    try {
+      const req = await body(c, MoveServicesSchema);
+      return await write(c, req.opId, ['move-services', req], async () => {
+        const ownerId = owner(c);
+        const ids = [...new Set(req.ids)];
+        for (const id of ids) {
+          const item = await live(ownerId, id);
+          if (item.app?.kind !== 'service') throw new ApiError(409, 'ORDER_CONFLICT', `「${item.title}」已经不是服务了，请刷新后再排序`, { order: [] });
+          const base = req.baseVersions?.[id];
+          if (base !== undefined && ((await store.fieldVersions(ownerId, id)).servicePosition ?? 0) > base) throw new ApiError(409, 'FIELD_CONFLICT', `「${item.title}」在别处已被排序，请刷新后再排序`, { currentVersion: item.version, conflictFields: ['servicePosition'], item });
+        }
+        const categories = (await repo.snapshot(ownerId)).config.categories;
+        const writes = placeServices(await store.serviceRows(ownerId), categories, ids, req.afterId);
+        for (const [id, servicePosition] of writes) await store.update(ownerId, id, { servicePosition });
+        return { status: 200, body: { items: await Promise.all([...writes.keys()].map(async (id) => (await store.get(ownerId, id))!)), ownerRevision: 0 } };
+      });
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
+  // ── v0.5 收藏到 Nexus（iOS 快捷指令）────────────────────────────────────
+  /**
+   * What the shortcut sends from the share sheet, read the forgiving way (readQuickSave): JSON
+   * `{url, title, text, input}`, a form, or the shared text itself. Only a 快捷指令 token (or an
+   * extension's with items:write) gets here — never a session (csrf() lets this path through without
+   * the client header because cookies are not accepted on it at all). Saves into the group the
+   * authorization was given (未分组 if that group is gone). Every answer has a `message` the shortcut
+   * shows as it is; an address saved before is `exists`, nothing changed.
+   */
+  app.post('/api/v2/quick-save', bodyLimit({ maxSize: 16 * 1024, onError: (c) => v2Error(c, 413, 'TOO_LARGE', '分享的内容太长了，只需要网页地址') }), async (c) => {
+    try {
+      if (!c.get('viaDevice')) throw new ApiError(401, 'SHORTCUT_UNAUTHORIZED', '缺少授权码：请到 Nexus「下载中心」生成授权码，再填到快捷指令里');
+      const device = c.get('device');
+      if (!device.scopes.includes('items:add') && !device.scopes.includes('items:write')) throw new ApiError(403, 'SCOPE_REQUIRED', '这个授权码不能添加收藏：请到 Nexus「下载中心」重新生成', { scope: 'items:add' });
+      const raw = await c.req.text();
+      const type = (c.req.header('content-type') ?? '').toLowerCase();
+      let fields: Record<string, unknown> = {};
+      if (type.includes('json')) {
+        try {
+          const parsed = JSON.parse(raw) as unknown;
+          fields = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : { input: typeof parsed === 'string' ? parsed : '' };
+        } catch {
+          fields = { input: raw };
+        }
+      } else if (type.includes('x-www-form-urlencoded')) fields = Object.fromEntries(new URLSearchParams(raw));
+      else fields = { input: raw };
+      const shared = readQuickSave(fields);
+      if (!shared) throw new ApiError(422, 'NO_URL', '没有找到网址：请在浏览器或 App 里点「分享」，再选「收藏到 Nexus」');
+      const ownerId = owner(c);
+      const groupLabel = async (folderId: string) => {
+        const cats = (await repo.snapshot(ownerId)).config.categories;
+        const path = folderId && folderId !== LOCKED_CATEGORY.none ? groupPath(cats, folderId) : [];
+        return path.length ? path.join(' / ') : '未分组';
+      };
+      const answer = async (item: Item, result: QuickSaveAnswer['result'], status: 200 | 201) => {
+        const group = await groupLabel(item.folderId);
+        const body: QuickSaveAnswer = { ok: true, result, title: item.title, url: item.url, group, message: result === 'created' ? `已收藏「${item.title}」到「${group}」` : `已经收藏过了：「${item.title}」在「${group}」` };
+        return c.json(body, status);
+      };
+      // Saved before: say where, change nothing (and fetch nothing).
+      const before = await store.findByUrl(ownerId, shared.url);
+      if (before) return await answer(before, 'exists', 200);
+      const title = shared.title ?? ((await deps.fetchTitle?.(ownerId, shared.url).catch(() => null)) || null) ?? fallbackTitle(shared.url);
+      let revision = 0;
+      const saved = await db.tx(async () => {
+        await repo.lock(ownerId);
+        // Two shares of the same page at once: the second finds the first.
+        const existing = await store.findByUrl(ownerId, shared.url);
+        if (existing) return { item: existing, created: false };
+        await admitItems(c, 1);
+        const wanted = device.folderId ?? null;
+        const folderId = wanted && (await folders(ownerId)).some((f) => f.id === wanted) ? wanted : LOCKED_CATEGORY.none;
+        const item = await store.insert(ownerId, { kind: 'page', source: 'shortcut', title, url: shared.url, folderId });
+        revision = (await repo.bump(ownerId)).revision;
+        return { item, created: true };
+      });
+      if (revision) repo.emit(ownerId, revision);
+      return await answer(saved.item, saved.created ? 'created' : 'exists', saved.created ? 201 : 200);
+    } catch (e) {
+      return fail(c, e);
+    }
+  });
+
   // ── import / export (需求 §8.3) — sessions only ─────────────────────────
   /**
    * A browser's bookmark file (BookmarkImportSchema): `single` puts the pages into one group;
@@ -687,7 +814,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
             stored.push(ref);
             app = { ...app, icon: { ...app.icon, source: 'upload', ref } };
           }
-          await store.insert(ownerId, { id: it.id, kind: it.kind, source: 'import', catalogId: it.catalogId, title: it.title, url: it.url, folderId: it.folderId, tags: it.tags, note: it.note, iconRef: it.iconRef, extra: app ? extraOf(app) : '', position: position++, importId, ...(it.createdAt ? { createdAt: it.createdAt } : {}) });
+          await store.insert(ownerId, { id: it.id, kind: it.kind, source: 'import', catalogId: it.catalogId, title: it.title, url: it.url, folderId: it.folderId, tags: it.tags, note: it.note, iconRef: it.iconRef, extra: app ? extraOf(app) : '', position: position++, servicePosition: it.servicePosition, importId, ...(it.createdAt ? { createdAt: it.createdAt } : {}) });
         }
         for (const u of plan.update) await store.update(ownerId, u.id, { title: u.title, folderId: u.folderId, tags: u.tags, note: u.note, kind: u.kind, catalogId: u.catalogId, ...(u.extra !== null ? { extra: u.extra } : {}) });
         const addedPins = plan.pins.filter((id) => !basis.pins.includes(id));
@@ -788,7 +915,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
           const bytes = path ? await readFile(path).catch(() => null) : null;
           if (bytes) iconData[icon.ref] = `data:image/png;base64,${bytes.toString('base64')}`;
         }
-        items.push({ id: r.id, kind: r.kind, title: r.title, url: r.url, folderId: r.folder_id, tags: JSON.parse(r.tags || '[]') as string[], note: r.note, catalogId: r.catalog_id, pinned: pinned.has(r.id), createdAt: new Date(Number(r.created_at)).toISOString(), position: Number(r.position), ...(r.icon_ref ? { iconRef: r.icon_ref } : {}), ...(extra && Object.keys(extra).length ? { app: extra } : {}) });
+        items.push({ id: r.id, kind: r.kind, title: r.title, url: r.url, folderId: r.folder_id, tags: JSON.parse(r.tags || '[]') as string[], note: r.note, catalogId: r.catalog_id, pinned: pinned.has(r.id), createdAt: new Date(Number(r.created_at)).toISOString(), position: Number(r.position), ...(r.service_position === null || r.service_position === undefined ? {} : { servicePosition: Number(r.service_position) }), ...(r.icon_ref ? { iconRef: r.icon_ref } : {}), ...(extra && Object.keys(extra).length ? { app: extra } : {}) });
       }
       const date = new Date(now()).toISOString().slice(0, 10);
       c.header('Content-Disposition', `attachment; filename="nexus-collection-${date}.json"`);

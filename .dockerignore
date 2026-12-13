@@ -1,6 +1,8 @@
 # Only what the Dockerfile copies matters; keep the context small and secrets out.
 **/node_modules
 **/dist
+apps/chrome-extension/release
+apps/chrome-extension/dist-*
 **/*.tsbuildinfo
 **/*.test.ts
 **/*.test.tsx

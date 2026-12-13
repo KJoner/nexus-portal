@@ -1,7 +1,7 @@
 import type { AuthOptions, MeResponse } from '@nexus/shared';
 import { create } from 'zustand';
 import type { RestoreAnswer, RestoreDuplicates } from './transport';
-import { HttpError, httpTransport, NetworkError } from './transport';
+import { downloadsApi, HttpError, httpTransport, NetworkError } from './transport';
 import type { LocalTransport } from './local/transport';
 import { storage } from '../lib/storage';
 
@@ -59,6 +59,8 @@ export const accountDevicesApi = {
   revoke: (id: string) => httpTransport.revokeDevice(id),
   pairing: (code: string) => httpTransport.pairingRequest(code),
   decide: (code: string, approve: boolean, scopes?: string[]) => httpTransport.decidePairing(code, approve, scopes),
+  setFolder: (id: string, folderId: string | null) => downloadsApi.setShortcutFolder(id, folderId),
+  folders: () => downloadsApi.folders(),
 };
 
 export const accountLabel = (me: MeResponse | null) => (me ? me.account.email || me.account.displayName || (me.role === 'admin' ? '管理员' : me.account.id) : '');

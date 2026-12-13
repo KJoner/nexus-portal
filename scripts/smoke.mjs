@@ -49,6 +49,24 @@ await check('service worker is revalidated', async () => {
   expect(r.ok && r.headers.get('cache-control') === 'no-cache', `HTTP ${r.status}, cache-control: ${r.headers.get('cache-control')}`);
 });
 
+await check('下载中心: the extension packages of this build', async () => {
+  const r = await fetch(`${base}/api/v2/downloads`);
+  expect(r.ok, `HTTP ${r.status}`);
+  const info = await r.json();
+  expect(info.extension?.files?.length === 2, `extension: ${JSON.stringify(info.extension)}`);
+  for (const f of info.extension.files) {
+    const z = await fetch(`${base}${f.url}`);
+    const data = Buffer.from(await z.arrayBuffer());
+    expect(z.ok && data.length === f.size, `${f.name}: HTTP ${z.status}, ${data.length} bytes`);
+    const sha = (await import('node:crypto')).createHash('sha256').update(data).digest('hex');
+    expect(sha === f.sha256, `${f.name}: SHA-256 differs`);
+    expect(z.headers.get('content-disposition')?.includes(f.name), 'not an attachment');
+  }
+  const other = await fetch(`${base}/downloads/..%2Fserver%2Findex.mjs`);
+  expect(other.status === 404, `unlisted file: HTTP ${other.status}`);
+  return `扩展 ${info.extension.version}`;
+});
+
 await check('config needs a session', async () => {
   const r = await fetch(`${base}/api/config`);
   expect(r.status === 401, `HTTP ${r.status}`);

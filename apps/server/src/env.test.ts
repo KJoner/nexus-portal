@@ -59,4 +59,12 @@ describe('readEnv (v0.4)', () => {
     expect(() => readEnv({ ...base, NEXUS_MAIL_PROVIDER: 'resend' })).toThrow(/NEXUS_RESEND_API_KEY/);
     expect(() => readEnv({ ...base, NEXUS_MAIL_PROVIDER: 'pigeon' })).toThrow(/NEXUS_MAIL_PROVIDER/);
   });
+
+  it('v0.5 下载中心: only an iCloud 快捷指令 link; a downloads folder counts only with its manifest', () => {
+    expect(readEnv(base).shortcutUrl).toBeNull();
+    expect(readEnv({ ...base, NEXUS_SHORTCUT_URL: 'https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef' }).shortcutUrl).toBe('https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef');
+    for (const bad of ['http://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef', 'https://evil.example.org/shortcuts/0123456789abcdef0123456789abcdef', 'https://www.icloud.com/shortcuts/abc', 'shortcuts://run-shortcut?name=x'])
+      expect(() => readEnv({ ...base, NEXUS_SHORTCUT_URL: bad }), bad).toThrow(/NEXUS_SHORTCUT_URL/);
+    expect(readEnv({ ...base, NEXUS_DOWNLOADS_DIR: '/nowhere/at/all' }).downloadsDir).toBeNull();
+  });
 });

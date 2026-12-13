@@ -291,7 +291,7 @@ export function ImportDialog({ open, categories, existing, onClose }: { open: bo
 }
 
 const MINE_LABEL = (c: LibraryConflict) =>
-  c.op.kind === 'patch' || c.op.kind === 'save' ? (c.code === 'ITEM_DELETED' ? '恢复并应用修改' : '用我的修改') : c.op.kind === 'remove' ? '仍然删除' : c.op.kind === 'restore' ? '仍然恢复' : c.op.kind === 'move' ? '仍然移动' : c.code === 'DUPLICATE' ? '更新原来那条' : '重试';
+  c.op.kind === 'patch' || c.op.kind === 'save' ? (c.code === 'ITEM_DELETED' ? '恢复并应用修改' : '用我的修改') : c.op.kind === 'remove' ? '仍然删除' : c.op.kind === 'restore' ? '仍然恢复' : c.op.kind === 'move' ? '仍然移动' : c.op.kind === 'pinOrder' || c.op.kind === 'serviceOrder' ? '仍然排序' : c.code === 'DUPLICATE' ? '更新原来那条' : '重试';
 const CHOICE_LABEL: Record<Exclude<LibraryChoice, 'mine'>, string> = { copy: '另存一条', discard: '放弃' };
 const CHOICE_DONE: Record<LibraryChoice, string> = { mine: '已重新提交', copy: '已另存一条', discard: '已放弃这项更改' };
 
