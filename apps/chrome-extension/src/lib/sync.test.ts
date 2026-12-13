@@ -94,6 +94,19 @@ describe('sync', () => {
     expect(store.writes).toEqual(['sync']);
   });
 
+  it('v0.6: an account with more than 50 groups (a large bookmark import) syncs and is cached', async () => {
+    await sync();
+    const many = Array.from({ length: 120 }, (_, i) => ({ type: 'group.create' as const, group: { id: `bm${i}`, label: `文件夹 ${i}`, parentId: null } }));
+    server.config = applyOps(server.config, many);
+    server.revision = 8;
+    t += THROTTLE_MS + 1;
+    expect(await sync()).toBe('updated');
+    expect(useConfigStore.getState().snapshot.config.categories.filter((k) => k.id.startsWith('bm'))).toHaveLength(120);
+    // The stored copy reads back on the next start (0.3.0 dropped it: its schema allowed 50).
+    useExt.setState({ loaded: false, cache: null });
+    expect((await load()).cache?.data.config.categories.length).toBe(server.config.categories.length);
+  });
+
   it('picks up a change made in the portal', async () => {
     await sync();
     server.config = applyOps(server.config, [{ type: 'pin.remove', appId: 'github' }]);

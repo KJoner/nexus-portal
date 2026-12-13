@@ -7,16 +7,26 @@ import { CONFIG_LIMITS, LOCKED_CATEGORY, type Category } from './schema';
  * every importer call them, so a tree one of them accepts the others accept too.
  *
  *  - a parent must exist, is never the group itself or one of its descendants, never 未分组;
- *  - depth at most GROUP_LIMITS.depth (a root group is depth 1), at most GROUP_LIMITS.total groups;
+ *  - depth at most GROUP_LIMITS.depth (a root group is depth 1), at most GROUP_LIMITS.total groups
+ *    besides 未分组 (an account may have a lower limit: groupLimitOf);
  *  - names are unique among siblings after trimming, NFKC and case folding (工作/资料 and
  *    生活/资料 are two different groups);
  *  - 全部收藏 / 已固定到首页 / 服务 / 未分组 / 回收站 are views, not groups: they are never a parent.
  * Identity is the id: moving a group changes its parent, never its id or its children.
  */
-export const GROUP_LIMITS = { depth: 8, total: CONFIG_LIMITS.categories } as const;
+export const GROUP_LIMITS = { depth: 8, total: CONFIG_LIMITS.categories - 1 } as const;
 
 /** The one 未分组 (legacy id `none`, label 未分类 in older documents): favorites with no group. */
 export const UNFILED = LOCKED_CATEGORY.none;
+
+/**
+ * Groups that count against a limit: the ones a person made — 未分组 is always there and is not one.
+ * GROUP_LIMITS.total and an account's own limit (NEXUS_QUOTA_GROUPS) are both counted this way.
+ */
+export const groupCount = (categories: readonly Pick<Category, 'id'>[]): number => categories.reduce((n, k) => (k.id === UNFILED ? n : n + 1), 0);
+
+/** An account's limit as the planners use it: never above the ceiling; absent = the ceiling. */
+export const groupLimitOf = (limit?: number | null): number => Math.min(limit ?? GROUP_LIMITS.total, GROUP_LIMITS.total);
 
 /** Views of 我的收藏 that are not groups (never a parent, never a stored category). */
 export const SYSTEM_VIEWS = { all: '全部收藏', pinned: '已固定到首页', services: '服务', unfiled: '未分组', trash: '回收站' } as const;
@@ -224,7 +234,7 @@ export function treeProblems(categories: readonly Category[]): string[] {
     if (ids.has(k.id)) problems.push(`分组 ${k.id} 重复`);
     ids.add(k.id);
   }
-  if (categories.length > GROUP_LIMITS.total) problems.push(`分组超过 ${GROUP_LIMITS.total} 个`);
+  if (groupCount(categories) > GROUP_LIMITS.total) problems.push(`分组超过 ${GROUP_LIMITS.total} 个`);
   for (const k of categories) {
     const p = parentOf(k);
     if (p === null) continue;

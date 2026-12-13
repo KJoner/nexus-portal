@@ -118,7 +118,7 @@ docker compose logs --tail 5 nexus     # 「[nexus] 0.2.0 已启动 …」
 
 数据库迁移在启动时自动执行。浏览器端的 Service Worker 会在下次打开时自动更新。
 
-回滚时把 `NEXUS_VERSION` 改回旧版本，同样执行 `pull` 和 `up -d`。如果新版本已经迁移过数据库，旧版本会拒绝启动，并提示「数据库版本比当前程序新」，防止旧代码损坏新格式的数据。这时先恢复升级前的备份，再启动旧版本。具体命令见 README 的「回滚」一节。0.5.0 会把数据库升级到 SQLite 第 12 版 / PostgreSQL 第 6 版，从 0.5.0 回滚到 0.4.x 属于这种情况。
+回滚时把 `NEXUS_VERSION` 改回旧版本，同样执行 `pull` 和 `up -d`。如果新版本已经迁移过数据库，旧版本会拒绝启动，并提示「数据库版本比当前程序新」，防止旧代码损坏新格式的数据。这时先恢复升级前的备份，再启动旧版本。具体命令见 README 的「回滚」一节。0.5.0 会把数据库升级到 SQLite 第 12 版 / PostgreSQL 第 6 版，从 0.5.0 回滚到 0.4.x 属于这种情况。v0.6 会升级到 SQLite 第 13 版 / PostgreSQL 第 7 版。这一版只是版本栅栏，不改表：0.5.x 读不了超过 50 个分组的配置，会把它当作损坏并退回默认模板。因此从 v0.6 回滚到 0.5.x 也需要先恢复备份。
 
 ## 6. 设置各浏览器的入口
 
@@ -148,6 +148,7 @@ Chrome / Edge 的「新标签页」需要浏览器扩展才能替换：在门户
 | `NEXUS_REGISTRATION_MODE` | `invite` | v0.4：`closed` / `invite` / `open` |
 | `NEXUS_LEGACY_PASSWORD_LOGIN` | `auto` | v0.4：管理员绑定统一账号后关闭访问密码登录；`on` / `off` 强制 |
 | `NEXUS_QUOTA_ITEMS` / `_WALLPAPERS` / `_ICONS` / `_STORAGE_MB` | `5000` / `50` / `200` / `200` | v0.4：管理员以外每个账号的上限 |
+| `NEXUS_QUOTA_GROUPS` | `100` | v0.6：管理员以外每个账号「我的收藏」的分组数（不含「未分组」），1–500；管理员固定 500。调低之后已有的分组不受影响，只是不能再新建 |
 | `NEXUS_MAIL_PROVIDER` | `log` | v0.4：产品通知邮件 `log` / `smtp`（`NEXUS_SMTP_URL`）/ `resend`（`NEXUS_RESEND_API_KEY`）；`NEXUS_MAIL_FROM`、`NEXUS_MAIL_REPLY_TO` |
 | `NEXUS_HEALTH_ALLOW_LOOPBACK` | `false` | 允许检查回环地址（不建议） |
 | `NEXUS_COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |

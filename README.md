@@ -342,7 +342,8 @@ docker compose up -d
 | `NEXUS_OIDC_ISSUER` / `NEXUS_OIDC_CLIENT_ID` / `NEXUS_OIDC_CLIENT_SECRET` | 可选（v0.4）。统一身份（OIDC，授权码 + PKCE，只在服务端完成）。三者与 `NEXUS_PUBLIC_URL` 一起设置后开启多账号 |
 | `NEXUS_REGISTRATION_MODE` | `closed` / `invite`（默认）/ `open`：新身份第一次进入时能否建立 Nexus 账号 |
 | `NEXUS_LEGACY_PASSWORD_LOGIN` | `auto`（默认：管理员绑定统一账号后关闭访问密码登录）/ `on` / `off`；未配置统一身份时始终可用 |
-| `NEXUS_QUOTA_ITEMS` / `NEXUS_QUOTA_WALLPAPERS` / `NEXUS_QUOTA_ICONS` / `NEXUS_QUOTA_STORAGE_MB` | v0.4：管理员以外每个账号的上限，默认 5000 条收藏、50 张壁纸、200 个图标、200 MB。超出返回 `QUOTA_EXCEEDED`（不重试）；请求过快返回 `429 RATE_LIMITED` + `Retry-After`。配置本身的上限固定：500 个应用、50 个分类、30 个搜索引擎、36 个固定 |
+| `NEXUS_QUOTA_ITEMS` / `NEXUS_QUOTA_WALLPAPERS` / `NEXUS_QUOTA_ICONS` / `NEXUS_QUOTA_STORAGE_MB` | v0.4：管理员以外每个账号的上限，默认 5000 条收藏、50 张壁纸、200 个图标、200 MB。超出返回 `QUOTA_EXCEEDED`（不重试）；请求过快返回 `429 RATE_LIMITED` + `Retry-After`。配置本身的上限固定：500 个应用、30 个搜索引擎、36 个固定 |
+| `NEXUS_QUOTA_GROUPS` | v0.6：管理员以外每个账号「我的收藏」的分组数（不含「未分组」），默认 100，可设 1–500；管理员固定 500（0.5.x 及以前所有账号都是 50）。书签导入与备份恢复超出时，多出的文件夹不新建、其中的书签放进最近的上级分组，并在预览里说明；调低之后已有的分组照常改名、移动、删除，只是不能再新建 |
 | `NEXUS_MAIL_PROVIDER` | 产品通知邮件：`log`（默认，只写日志）/ `smtp`（`NEXUS_SMTP_URL`）/ `resend`（`NEXUS_RESEND_API_KEY`）；发件人 `NEXUS_MAIL_FROM`，回复地址 `NEXUS_MAIL_REPLY_TO` |
 | `NEXUS_PEER_REVOCATION_URL` / `NEXUS_PEER_REVOCATION_SECRET` | 可选（ADR-019 跨产品撤销）：LiteSync 的内部地址（如 `http://litesync:8080`）与两边相同的签名密钥（至少 32 字节，`openssl rand -hex 32`）。用户在任一产品选择「退出所有产品与设备」时，另一个产品随之撤销它的网页登录、设备与待领取授权；事件经 HMAC 签名，送不到时在后台重试 7 天，状态在账户页可见、可重新发送。两个变量要同时设置；未配置时启动日志与账户页都会说明 LiteSync 不会收到通知 |
 | `NEXUS_IDENTITY_STATUS_CHECK` / `NEXUS_IDENTITY_ADMIN_URL` | 可选（ADR-019 中心停用检查）：`on` 时用 `nexus-web` 自己的只读服务账号（realm-management 的 `view-users`）每个账号最多每 60 秒确认一次它在账号中心是否仍启用；停用或删除后 Nexus 的登录与扩展最迟 60 秒内失效。账号中心不可达时宽限 15 分钟，之后扩展请求返回 `503 IDENTITY_UNAVAILABLE`（扩展保留待发内容）。管理接口地址默认由 `NEXUS_OIDC_ISSUER` 推导，需要时用后者覆盖。**开放公众注册前必须开启**；realm 需要先按 `infra/identity` 更新（`./configure.sh revocation`） |

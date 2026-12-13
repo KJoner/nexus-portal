@@ -214,7 +214,7 @@ export function ImportDialog({ open, categories, existing, onClose }: { open: bo
                     {(tree.folders.overDepth.length > 0 || tree.folders.overLimit > 0) && (
                       <div className={`${cell} col-span-2 text-[var(--nx-warn-ink)]`} style={cellBg}>
                         {tree.folders.overDepth.length > 0 && `${tree.folders.overDepth.length} 个文件夹超过 8 层，里面的书签放进最深允许的上级分组。`}
-                        {tree.folders.overLimit > 0 && `分组数量会超过 50 个上限，${tree.folders.overLimit} 个文件夹不新建，书签放进最近的上级分组。`}
+                        {tree.folders.overLimit > 0 && `分组数量会超过 ${tree.folders.limit ?? 50} 个的上限，${tree.folders.overLimit} 个文件夹不新建，书签放进最近的上级分组。`}
                       </div>
                     )}
                   </dl>

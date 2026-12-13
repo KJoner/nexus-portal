@@ -833,7 +833,7 @@ export const localItems = {
       }
       const created = tree?.created.map((g) => ({ id: g.id, label: g.label })) ?? [];
       if (created.length) s.imports[importId] = { folders: created, pins: [], at: now };
-      return { importId, imported: fresh.length, skipped: req.items.length - fresh.length, ...(tree ? { folders: { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit } } : {}), ...(created.length ? { undo: { folders: created, pins: [] } } : {}), ownerRevision: 0 };
+      return { importId, imported: fresh.length, skipped: req.items.length - fresh.length, ...(tree ? { folders: { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit, limit: tree.limit } } : {}), ...(created.length ? { undo: { folders: created, pins: [] } } : {}), ownerRevision: 0 };
     });
   },
 
@@ -849,7 +849,7 @@ export const localItems = {
       return true;
     });
     const tree = req.folderMode === 'tree' ? planBookmarkTree(s.doc.categories, req.items.map((i) => i.path ?? []), req.parentId ?? null, () => newGroupId(new Set(s.doc.categories.map((k) => k.id)))) : null;
-    return { dryRun: true as const, importId: null, imported: fresh.length, skipped: req.items.length - fresh.length, folders: tree ? { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit } : null, basis: s.revision };
+    return { dryRun: true as const, importId: null, imported: fresh.length, skipped: req.items.length - fresh.length, folders: tree ? { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit, limit: tree.limit } : null, basis: s.revision };
   },
 
   /**

@@ -136,6 +136,11 @@ export interface MeResponse {
   identityLinked: boolean;
   /** The legacy administrator, signed in with the old password, can bind a unified account. */
   canLinkIdentity: boolean;
+  /**
+   * v0.6: this account's limits — groups of 我的收藏 (未分组 not counted): NEXUS_QUOTA_GROUPS, or
+   * GROUP_LIMITS.total for the administrator. Absent from older servers (50 then).
+   */
+  limits?: { groups: number };
 }
 
 /** GET /api/v2/admin/users (v0.4, administrators). */

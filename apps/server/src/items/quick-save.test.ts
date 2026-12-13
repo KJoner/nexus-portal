@@ -26,7 +26,7 @@ async function setup(dialect: 'sqlite' | 'pg', items = 5) {
   t = await buildTestApp({
     dialect,
     idp: await fakeIdp(),
-    quotas: { items, wallpapers: 50, icons: 200, storageBytes: 1 << 30 },
+    quotas: { items, wallpapers: 50, icons: 200, storageBytes: 1 << 30, groups: 100 },
     pageTitle: async (url) => {
       fetched.push(url);
       return pages[url] ? pages[url]() : (titles[url] ?? null);

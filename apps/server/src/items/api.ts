@@ -71,6 +71,8 @@ export interface ItemsApiDeps {
   secrets: SecretBox;
   /** Live items an account may keep (null: no limit — the administrator). */
   itemLimit: (user: User) => number | null;
+  /** v0.6 (NEXUS_QUOTA_GROUPS): groups the account may have; null: only the ceiling (the administrator). */
+  groupLimit?: (user: User) => number | null;
   /** Uploaded icons: a backup carries them, a restore stores them for the account (NEX-06). */
   icons?: IconStore;
   /**
@@ -108,6 +110,8 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
   const store = repo.items;
 
   const owner = (c: C) => c.get('user').id;
+  /** v0.6: the account's group limit (null: only the ceiling, GROUP_LIMITS.total). */
+  const groupLimitFor = (c: C) => deps.groupLimit?.(c.get('user')) ?? null;
   /** Sessions may do everything of their own account; a device only what it was granted. */
   const need = (c: C, scope: DeviceScope) => {
     if (c.get('viaDevice') && !c.get('device').scopes.includes(scope)) throw new ApiError(403, 'SCOPE_REQUIRED', `此设备没有「${DEVICE_SCOPE_LABELS[scope]}」的权限，请在扩展中重新授权`, { scope });
@@ -738,7 +742,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
    * at the same place being reused. `dryRun`: the preview — the groups it would create or use, the
    * folders too deep or over the limit, how many pages — nothing written.
    */
-  const planImport = async (ownerId: string, req: z.infer<typeof BookmarkImportSchema>) => {
+  const planImport = async (ownerId: string, req: z.infer<typeof BookmarkImportSchema>, groupLimit: number | null) => {
     const known = new Set((await store.list(ownerId)).map((i) => itemUrlKey(i.url)));
     const seen = new Set<string>();
     const fresh = req.items.filter((i) => {
@@ -753,7 +757,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
       const id = newGroupId(taken);
       taken.add(id);
       return id;
-    }) : null;
+    }, groupLimit) : null;
     return { fresh, tree };
   };
   app.post('/api/v2/import', bodyLimit({ maxSize: 8 * 1024 * 1024 }), async (c) => {
@@ -763,14 +767,14 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
       const ownerId = owner(c);
       if (req.dryRun) {
         const preview = await db.tx(async () => {
-          const { fresh, tree } = await planImport(ownerId, req);
-          return { imported: fresh.length, skipped: req.items.length - fresh.length, folders: tree ? { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit } : null, basis: (await repo.version(ownerId)).revision };
+          const { fresh, tree } = await planImport(ownerId, req, groupLimitFor(c));
+          return { imported: fresh.length, skipped: req.items.length - fresh.length, folders: tree ? { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit, limit: tree.limit } : null, basis: (await repo.version(ownerId)).revision };
         });
         return c.json({ dryRun: true, importId: null, ...preview });
       }
       return await write(c, req.opId, ['import', req], async () => {
         const single = await folderOf(ownerId, req.folderId);
-        const { fresh, tree } = await planImport(ownerId, req);
+        const { fresh, tree } = await planImport(ownerId, req, groupLimitFor(c));
         await admitItems(c, fresh.length);
         if (tree?.created.length) await repo.writeCategories(ownerId, tree.categories);
         const groups = new Set((await folders(ownerId)).map((f) => f.id));
@@ -782,7 +786,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
         }
         const created = tree?.created.map((g) => ({ id: g.id, label: g.label })) ?? [];
         // What 撤销本次导入 may take back besides the pages: the groups this import created (when empty).
-        return { status: 201, body: { importId, imported: fresh.length, skipped: req.items.length - fresh.length, ...(tree ? { folders: { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit } } : {}), ...(created.length ? { undo: { folders: created, pins: [] } } : {}), ownerRevision: 0 } };
+        return { status: 201, body: { importId, imported: fresh.length, skipped: req.items.length - fresh.length, ...(tree ? { folders: { create: tree.created, matched: tree.matched, overDepth: tree.overDepth, overLimit: tree.overLimit, limit: tree.limit } } : {}), ...(created.length ? { undo: { folders: created, pins: [] } } : {}), ownerRevision: 0 } };
       });
     } catch (e) {
       return fail(c, e);
@@ -817,7 +821,7 @@ export function registerItemsApi(app: Hono<{ Variables: Vars }>, deps: ItemsApiD
     }
     return r.data;
   };
-  const basisOf = async (c: C) => ({ admin: c.get('user').isAdmin, categories: (await repo.snapshot(owner(c))).config.categories, ...(await store.restoreBasis(owner(c))) });
+  const basisOf = async (c: C) => ({ admin: c.get('user').isAdmin, categories: (await repo.snapshot(owner(c))).config.categories, groupLimit: groupLimitFor(c), ...(await store.restoreBasis(owner(c))) });
   app.post('/api/v2/import/collection', bodyLimit({ maxSize: 40 * 1024 * 1024 }), async (c) => {
     const stored: string[] = [];
     try {

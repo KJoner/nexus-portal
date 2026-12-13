@@ -1,4 +1,4 @@
-import { applyOps, ConfigSchema, defaultConfig, newUserConfig, normalizeConfig, OpError, planTreeMigration, STARTER_VERSION, type Config, type Op, type Snapshot, type TreeMigration } from '@nexus/shared';
+import { applyOps, ConfigSchema, defaultConfig, groupCount, groupQuotaError, newUserConfig, normalizeConfig, OpError, planTreeMigration, STARTER_VERSION, type Config, type Op, type Snapshot, type TreeMigration } from '@nexus/shared';
 import { forUpdate, LEGACY_ADMIN_ID, type DB } from '../db';
 import { ItemStore } from '../items/store';
 
@@ -49,8 +49,9 @@ export class ConfigRepo {
     /**
      * UI v2 (N3): a new account (not the legacy administrator) starts with the eight starter sites,
      * seeded in the transaction that creates it. On in the server (index.ts); tests opt in.
+     * v0.6: `groupLimit`, the groups an account may have (null: only the ceiling — the administrator).
      */
-    private options: { starterSites?: boolean } = {},
+    private options: { starterSites?: boolean; groupLimit?: (ownerId: string) => Promise<number | null> } = {},
   ) {
     this.items = new ItemStore(db, now);
   }
@@ -183,6 +184,14 @@ export class ConfigRepo {
         throw new OpError('invalid', issue ? `${issue.path.join('.') || 'config'}: ${issue.message}` : 'invalid');
       }
       const next = sanitizeFor(opts.admin, applied);
+      // v0.6 (NEXUS_QUOTA_GROUPS): the account's own group limit. Only a batch that ends with more
+      // groups than it started with is refused — an account over a lowered limit can still rename,
+      // move and delete its groups.
+      const before = groupCount(plan.config.categories);
+      if (groupCount(next.categories) > before) {
+        const limit = (await this.options.groupLimit?.(ownerId)) ?? null;
+        if (limit !== null && groupCount(next.categories) > limit) throw groupQuotaError(limit, before);
+      }
       // The apps and pins go to the items tables; new items count against the account's limit.
       await this.items.applyHomeView(
         ownerId,

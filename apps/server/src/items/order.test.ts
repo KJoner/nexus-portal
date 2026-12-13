@@ -21,7 +21,7 @@ afterEach(async () => {
 });
 
 async function setup(dialect: 'sqlite' | 'pg') {
-  t = await buildTestApp({ dialect, idp: await fakeIdp(), quotas: { items: 1000, wallpapers: 50, icons: 200, storageBytes: 1 << 30 } });
+  t = await buildTestApp({ dialect, idp: await fakeIdp(), quotas: { items: 1000, wallpapers: 50, icons: 200, storageBytes: 1 << 30, groups: 100 } });
   const app = t;
   const as = async (sub: string) => {
     const cookie = (await app.loginOidc({ sub, email: `${sub}@example.org` })).cookie;

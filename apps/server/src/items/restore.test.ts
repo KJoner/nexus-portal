@@ -61,7 +61,7 @@ describe.each(DIALECTS)('NEX-06 产品 JSON 恢复 (%s)', (dialect) => {
 
   beforeAll(async () => {
     idp = await fakeIdp();
-    t = await buildTestApp({ dialect, idp, quotas: { items: 40, wallpapers: 50, icons: 200, storageBytes: 1 << 30 } });
+    t = await buildTestApp({ dialect, idp, quotas: { items: 40, wallpapers: 50, icons: 200, storageBytes: 1 << 30, groups: 100 } });
   });
   afterAll(() => t.close());
 

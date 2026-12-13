@@ -110,7 +110,8 @@ export async function buildTestApp(
   const auth = new Auth(db, 30, now);
   await auth.ensurePassword({ hash: null, plain: PASSWORD });
   const itemUsers = new Users(db, now);
-  const repo = new ConfigRepo(db, undefined, async (id) => ((await itemUsers.get(id))?.isAdmin ? null : (opts.quotas ?? DEFAULT_QUOTAS).items), now, { starterSites: !!opts.starterSites });
+  const limitOf = async (id: string) => ((await itemUsers.get(id))?.isAdmin ? null : (opts.quotas ?? DEFAULT_QUOTAS));
+  const repo = new ConfigRepo(db, undefined, async (id) => (await limitOf(id))?.items ?? null, now, { starterSites: !!opts.starterSites, groupLimit: async (id) => (await limitOf(id))?.groups ?? null });
   const health = new HealthChecker(db, repo, { allowPrivate: false, allowLoopback: false }, async () => ({ reached: true, status: 200, latencyMs: 5, message: 'HTTP 200' }), LEGACY_ADMIN_ID);
   const users = new Users(db, now);
   const quota = new Quota(db, { wallpapers: join(dir, 'wallpapers'), icons: join(dir, 'icons') }, async (id) => ((await users.get(id))?.isAdmin ? null : (opts.quotas ?? env.quotas ?? null)));

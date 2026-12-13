@@ -139,7 +139,7 @@ export interface RestoreAnswer {
   importId: string | null;
   basis?: number;
   summary: {
-    folders: { create: { id: string; label: string }[]; map: { from: string; to: string; label: string }[]; overLimit: number };
+    folders: { create: { id: string; label: string }[]; map: { from: string; to: string; label: string }[]; overLimit: number; limit?: number };
     items: { create: number; update: number; skip: number; repeated: number; unsupported: number; kinds: { app: number; page: number } };
     duplicates: { fileId: string | null; title: string; url: string; existingId: string; existingTitle: string }[];
     duplicateCount: number;

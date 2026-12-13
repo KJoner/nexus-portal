@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { depthOf, GROUP_LIMITS, labelKey, placeGroup, UNFILED } from './groups';
+import { depthOf, GROUP_LIMITS, groupCount, groupLimitOf, labelKey, placeGroup, UNFILED } from './groups';
 import { ItemInputSchema, OpIdSchema } from './items';
 import type { Category } from './schema';
 
@@ -47,16 +47,20 @@ export interface BookmarkTreePlan {
   overDepth: string[];
   /** Folders that could not be created (group limit): their pages go to the nearest planned group. */
   overLimit: number;
+  /** The group limit they were counted against (the account's, never above GROUP_LIMITS.total). */
+  limit: number;
 }
 
 /**
  * Plans the groups of a bookmark import: the folder paths (outermost first) under `parentId`.
- * `newId` gives an unused group id. Pure: the caller writes `categories` and the items.
+ * `newId` gives an unused group id; `groupLimit` is the account's (v0.6; absent: the ceiling).
+ * Pure: the caller writes `categories` and the items.
  */
-export function planBookmarkTree(categories: readonly Category[], paths: readonly (readonly string[])[], parentId: string | null, newId: () => string): BookmarkTreePlan {
+export function planBookmarkTree(categories: readonly Category[], paths: readonly (readonly string[])[], parentId: string | null, newId: () => string, groupLimit?: number | null): BookmarkTreePlan {
+  const limit = groupLimitOf(groupLimit);
   let groups = [...categories];
   const root = parentId && groups.some((k) => k.id === parentId) && parentId !== UNFILED ? parentId : null;
-  const plan: BookmarkTreePlan = { categories: groups, created: [], matched: [], groupOf: new Map([['', root ?? UNFILED]]), overDepth: [], overLimit: 0 };
+  const plan: BookmarkTreePlan = { categories: groups, created: [], matched: [], groupOf: new Map([['', root ?? UNFILED]]), overDepth: [], overLimit: 0, limit };
   const done = new Set<string>();
   for (const raw of paths) {
     const path = raw.map((l) => clip(l, 16)).filter(Boolean);
@@ -84,7 +88,7 @@ export function planBookmarkTree(categories: readonly Category[], paths: readonl
         if (!plan.overDepth.includes(walked.join(' / '))) plan.overDepth.push(walked.join(' / '));
         continue;
       }
-      if (groups.length >= GROUP_LIMITS.total) {
+      if (groupCount(groups) >= limit) {
         plan.groupOf.set(key, at ?? UNFILED);
         plan.overLimit++;
         continue;
@@ -126,6 +130,8 @@ export interface BookmarkImportFolders {
   matched: { path: string[]; id: string }[];
   overDepth: string[];
   overLimit: number;
+  /** v0.6: the account's group limit overLimit was counted against (absent from older servers: 50). */
+  limit?: number;
 }
 
 /** The preview of a bookmark import (`dryRun`): nothing written; `basis` is the revision it saw. */

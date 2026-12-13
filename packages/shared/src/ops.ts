@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { freeSiblingName, GROUP_LIMITS, groupIndex, heightOf, parentProblem, placeGroup, repairGroupTree, RESERVED_GROUP_IDS, siblingNameTaken, survivingAncestor, UNFILED } from './groups';
+import { freeSiblingName, GROUP_LIMITS, groupCount, groupIndex, heightOf, parentProblem, placeGroup, repairGroupTree, RESERVED_GROUP_IDS, siblingNameTaken, survivingAncestor, UNFILED } from './groups';
 import {
   AppSchema,
   CategorySchema,
@@ -88,7 +88,7 @@ export const OpSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('app.delete'), appId: IdRef, base: z.unknown().optional() }),
   z.object({ type: z.literal('app.restore'), app: z.unknown(), index: Index.optional(), baseVersion: z.number().int().min(0).optional() }),
   z.object({ type: z.literal('app.move'), appId: IdRef, toIndex: Index, categoryId: IdRef.optional() }),
-  z.object({ type: z.literal('categories.replace'), categories: z.array(z.unknown()).max(50) }),
+  z.object({ type: z.literal('categories.replace'), categories: z.array(z.unknown()).max(CONFIG_LIMITS.categories) }),
   z.object({ type: z.literal('category.move'), categoryId: IdRef, toIndex: Index }),
   z.object({ type: z.literal('group.create'), group: z.object({ id: IdRef, label: z.string().max(64), parentId: IdRef.nullable() }), index: Index.optional() }),
   z.object({ type: z.literal('group.rename'), groupId: IdRef, label: z.string().max(64) }),
@@ -206,15 +206,20 @@ export function mergeApp(base: AppEntry, current: AppEntry, mine: AppEntry): { a
 
 const QUOTA_TEXT: Record<ConfigQuotaKind, (limit: number) => string> = {
   apps: (n) => `我的收藏最多 ${n} 个应用，请先删除一些`,
-  categories: (n) => `最多 ${n} 个分组`,
+  categories: (n) => `最多 ${n} 个分组；先删除不用的分组`,
   engines: (n) => `最多 ${n} 个搜索引擎`,
   pins: (n) => `首页最多固定 ${n} 个网站`,
 };
 
-function quota(kind: ConfigQuotaKind, used: number): OpError {
-  const limit = CONFIG_LIMITS[kind];
+function quota(kind: ConfigQuotaKind, used: number, limit: number = kind === 'categories' ? GROUP_LIMITS.total : CONFIG_LIMITS[kind]): OpError {
   return new OpError(kind === 'pins' ? 'pins_full' : 'quota_exceeded', QUOTA_TEXT[kind](limit), { kind, limit, used });
 }
+
+/**
+ * The account's own group limit was reached (v0.6, NEXUS_QUOTA_GROUPS): the server's check after the
+ * ops, worded like the ceiling. `used` counts groups as groupCount does (未分组 not one of them).
+ */
+export const groupQuotaError = (limit: number, used: number): OpError => quota('categories', used, limit);
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
@@ -400,7 +405,7 @@ export function applyOp(c: Config, op: Op): Config {
       return { ...c, categories, apps: groupByCategory(c.apps, categories) };
     }
     case 'categories.replace': {
-      if (op.categories.length > CONFIG_LIMITS.categories) throw quota('categories', c.categories.length);
+      if (op.categories.length > CONFIG_LIMITS.categories) throw quota('categories', groupCount(c.categories));
       const current = new Map(c.categories.map((k) => [k.id, k]));
       // Groups that are locked now (未分组) cannot be dropped by a client.
       for (const k of c.categories) {
@@ -420,6 +425,7 @@ export function applyOp(c: Config, op: Op): Config {
       const kept = new Set(categories.map((k) => k.id));
       categories = categories.map((k) => (k.parentId && !kept.has(k.parentId) ? { ...k, parentId: survivingParent(c.categories, k.parentId, kept) } : k));
       categories = repairGroupTree(categories);
+      if (groupCount(categories) > GROUP_LIMITS.total && groupCount(categories) > groupCount(c.categories)) throw quota('categories', groupCount(c.categories));
       const ids = new Set(categories.map((k) => k.id));
       const apps = c.apps.map((a) => (ids.has(a.categoryId) ? a : { ...a, categoryId: survivingAncestorOf(c.categories, a.categoryId, ids) }));
       return { ...c, categories, apps: groupByCategory(apps, categories) };
@@ -429,7 +435,7 @@ export function applyOp(c: Config, op: Op): Config {
       const id = op.group.id;
       if (!/^[a-z0-9][a-z0-9_-]*$/i.test(id) || id.length > 64) throw new OpError('invalid', '分组 id 不正确');
       if (RESERVED_GROUP_IDS.has(id) || c.categories.some((k) => k.id === id)) throw new OpError('invalid', '分组已存在');
-      if (c.categories.length >= GROUP_LIMITS.total) throw quota('categories', c.categories.length);
+      if (groupCount(c.categories) >= GROUP_LIMITS.total) throw quota('categories', groupCount(c.categories));
       const parentId = op.group.parentId ?? null;
       const problem = parentProblem(c.categories, null, parentId);
       if (problem) throw new OpError(parentId && !c.categories.some((k) => k.id === parentId) ? 'not_found' : 'invalid', problem);

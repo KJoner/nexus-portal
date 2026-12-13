@@ -430,6 +430,13 @@ export const MIGRATIONS: readonly string[] = [
   alter table devices add column kind text not null default 'extension';
   alter table devices add column folder_id text;
   `,
+  `
+  -- v13 (v0.6): no table changes — a version fence. An account may now have up to 500 groups
+  -- (NEXUS_QUOTA_GROUPS); releases before v0.6 validate at most 50, read a larger document as
+  -- broken, fall back to the template and would store that over the groups on the next change.
+  -- With this version they refuse to start on this database instead.
+  select 1;
+  `,
 ];
 
 /**
@@ -734,6 +741,10 @@ export const PG_MIGRATIONS: readonly string[] = [
   alter table items add column service_position double precision;
   alter table devices add column kind text not null default 'extension';
   alter table devices add column folder_id text;
+  `,
+  `
+  -- v7 (v0.6): a version fence, see SQLite v13.
+  select 1;
   `,
 ];
 

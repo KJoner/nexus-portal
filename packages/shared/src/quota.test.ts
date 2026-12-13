@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, newUserConfig } from './defaults';
+import { GROUP_LIMITS } from './groups';
 import { applyOps, OpError, type Op } from './ops';
 import { CONFIG_LIMITS, ConfigSchema, type AppEntry, type Config } from './schema';
 
@@ -40,7 +41,7 @@ describe('configuration limits (TN-07)', () => {
   it('categories, engines and pins have their own limits', () => {
     const c = newUserConfig();
     const tooMany = Array.from({ length: CONFIG_LIMITS.categories + 1 }, (_, i) => ({ id: `k${i}`, label: `分类${i}`, locked: false }));
-    expect(quotaOf(() => applyOps(c, [{ type: 'categories.replace', categories: tooMany } as Op]))).toMatchObject({ code: 'quota_exceeded', quota: { kind: 'categories', limit: 50 } });
+    expect(quotaOf(() => applyOps(c, [{ type: 'categories.replace', categories: tooMany } as Op]))).toMatchObject({ code: 'quota_exceeded', quota: { kind: 'categories', limit: GROUP_LIMITS.total } });
 
     const engine = c.engines[0]!;
     const engines = Array.from({ length: CONFIG_LIMITS.engines }, (_, i) => ({ ...engine, id: `e${i}`, builtin: false, name: `引擎${i}` }));

@@ -37,6 +37,7 @@ OFFICIAL_COMPOSE=(
   c128f1afca9ed5ae99c8e2d29bc9ec372b28ed245c7b7c379dc6b3bb1c45b316 # 0.4.0
   e7c4a32a92edc068c5f6463e35bf0964b2a9b41c347ace94a584c47a2d913564 # 0.4.x：账号撤销（ADR-019）的变量
   e9430dd7c4e435572ed7fe2c6b679ee546cefad6d309e6846e8193867873c5f2 # 0.5.0：下载中心的快捷指令链接（NEXUS_SHORTCUT_URL）
+  39cea2f84e3e3800cdd1f8fac13a59f520e412b2fa3cdf71d6fb3a511939393d # 0.6.0：每个账号的分组上限（NEXUS_QUOTA_GROUPS）
 )
 
 # ── 输出 ───────────────────────────────────────────────────────────────────

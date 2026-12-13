@@ -1,4 +1,4 @@
-import { GROUP_LIMITS, groupDeleteImpact, groupPath, heightOf, isWithin, parentProblem, siblingNameTaken, UNFILED, type Category, type Item } from '@nexus/shared';
+import { groupCount, groupDeleteImpact, groupLimitOf, groupPath, heightOf, isWithin, parentProblem, siblingNameTaken, UNFILED, type Category, type Item } from '@nexus/shared';
 import { useMemo, useState } from 'react';
 import { toast } from '../../components/toast-store';
 import { dispatch, useConfigStore } from '../../data/config-store';
@@ -62,8 +62,9 @@ function CreateGroup({ parentId: initial, categories, onClose, onDone }: { paren
   const [label, setLabel] = useState('');
   const [parentId, setParentId] = useState<string | null>(initial);
   const [tried, setTried] = useState(false);
-  const total = categories.filter((c) => c.id !== UNFILED).length;
-  const problem = total >= GROUP_LIMITS.total ? `最多 ${GROUP_LIMITS.total} 个分组；先删除不用的分组` : (parentProblem(categories, null, parentId) ?? nameProblem(categories, parentId, label));
+  // v0.6: the account's own limit (NEXUS_QUOTA_GROUPS, from /me); this browser's collection: the ceiling.
+  const limit = groupLimitOf(useConfigStore((s) => s.account?.limits?.groups));
+  const problem = groupCount(categories) >= limit ? `最多 ${limit} 个分组；先删除不用的分组` : (parentProblem(categories, null, parentId) ?? nameProblem(categories, parentId, label));
   const save = () => {
     setTried(true);
     if (problem) return;

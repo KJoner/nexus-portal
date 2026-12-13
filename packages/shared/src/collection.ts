@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { type Item, ITEM_LIMITS, itemUrlKey } from './items';
-import { depthOf, GROUP_LIMITS, labelKey, placeGroup } from './groups';
-import { AppSchema, CONFIG_LIMITS, isPinnable, LOCKED_CATEGORY, MAX_PINS, type AppEntry, type Category } from './schema';
+import { depthOf, GROUP_LIMITS, groupCount, groupLimitOf, labelKey, placeGroup } from './groups';
+import { AppSchema, isPinnable, LOCKED_CATEGORY, MAX_PINS, type AppEntry, type Category } from './schema';
 import { canonicalUrl } from './url';
 
 /**
@@ -99,6 +99,8 @@ export interface RestoreBasis {
   pins: string[];
   /** Live items the home page could show pinned (sites that are not hidden). */
   pinnableIds: Set<string>;
+  /** The account's group limit (v0.6, NEXUS_QUOTA_GROUPS); absent or null: GROUP_LIMITS.total. */
+  groupLimit?: number | null;
 }
 
 export interface PlannedItem {
@@ -127,6 +129,8 @@ export interface RestorePlan {
   mappedFolders: { from: string; to: string; label: string }[];
   /** Folders beyond the group limit: their items go to the nearest planned ancestor (or 未分组). */
   foldersOverLimit: number;
+  /** The group limit foldersOverLimit was counted against. */
+  groupLimit: number;
   /** Folders deeper than the depth limit (their paths): their items go to the deepest allowed ancestor. */
   foldersOverDepth: string[];
   create: PlannedItem[];
@@ -183,6 +187,7 @@ export function planRestore(file: CollectionFile, basis: RestoreBasis, duplicate
   // goes to its deepest allowed ancestor and one over the group limit to its nearest planned
   // ancestor — both are listed in the preview (nothing is flattened without saying so).
   let categories = [...basis.categories];
+  const groupLimit = groupLimitOf(basis.groupLimit);
   const byId = new Map(categories.map((k) => [k.id, k]));
   const folderMap = new Map<string, string>();
   const createdFolders: Category[] = [];
@@ -233,7 +238,7 @@ export function planRestore(file: CollectionFile, basis: RestoreBasis, duplicate
     } else if (depthOf(categories, parentId) + 1 > GROUP_LIMITS.depth) {
       folderMap.set(f.id, parentId ?? LOCKED_CATEGORY.none);
       foldersOverDepth.push(filePath(f).join(' / '));
-    } else if (categories.length >= CONFIG_LIMITS.categories) {
+    } else if (groupCount(categories) >= groupLimit) {
       folderMap.set(f.id, parentId ?? LOCKED_CATEGORY.none);
       foldersOverLimit++;
     } else {
@@ -260,7 +265,7 @@ export function planRestore(file: CollectionFile, basis: RestoreBasis, duplicate
   const seen = new Set<string>();
   /** Backup id → the item it is now (created or existing), for the pins. */
   const target = new Map<string, string>();
-  const plan: RestorePlan = { categories, createdFolders, mappedFolders, foldersOverLimit, foldersOverDepth, create: [], update: [], duplicates: [], skipped: 0, repeated: 0, unsupported: 0, pins: [], pinsRestored: 0, pinsNotPinned: 0, iconsMissing: 0, kinds: { app: 0, page: 0 } };
+  const plan: RestorePlan = { categories, createdFolders, mappedFolders, foldersOverLimit, groupLimit, foldersOverDepth, create: [], update: [], duplicates: [], skipped: 0, repeated: 0, unsupported: 0, pins: [], pinsRestored: 0, pinsNotPinned: 0, iconsMissing: 0, kinds: { app: 0, page: 0 } };
   const pinnedInFile: string[] = [];
   for (const raw of file.items) {
     const e = readEntry(raw);
@@ -341,7 +346,7 @@ function appOf(e: FileEntry, folderId: string, admin: boolean): { entry: AppEntr
 /** What a restore reports (the preview shows the same numbers). */
 export function restoreSummary(plan: RestorePlan) {
   return {
-    folders: { create: plan.createdFolders.map((k) => ({ id: k.id, label: k.label, parentId: k.parentId ?? null })), map: plan.mappedFolders, overLimit: plan.foldersOverLimit, overDepth: plan.foldersOverDepth },
+    folders: { create: plan.createdFolders.map((k) => ({ id: k.id, label: k.label, parentId: k.parentId ?? null })), map: plan.mappedFolders, overLimit: plan.foldersOverLimit, limit: plan.groupLimit, overDepth: plan.foldersOverDepth },
     items: { create: plan.create.length, update: plan.update.length, skip: plan.skipped, repeated: plan.repeated, unsupported: plan.unsupported, kinds: plan.kinds },
     duplicates: plan.duplicates.slice(0, 50),
     duplicateCount: plan.duplicates.length,

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isArgon2Hash } from './auth/password';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { GROUP_LIMITS } from '@nexus/shared';
 import { DEFAULT_QUOTAS, type AccountQuotas } from './quota-types';
 
 export interface Env {
@@ -144,7 +145,9 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env): Env {
     wallpapers: positiveInt(source, 'NEXUS_QUOTA_WALLPAPERS', DEFAULT_QUOTAS.wallpapers),
     icons: positiveInt(source, 'NEXUS_QUOTA_ICONS', DEFAULT_QUOTAS.icons),
     storageBytes: positiveInt(source, 'NEXUS_QUOTA_STORAGE_MB', DEFAULT_QUOTAS.storageBytes / 1048576) * 1048576,
+    groups: positiveInt(source, 'NEXUS_QUOTA_GROUPS', DEFAULT_QUOTAS.groups),
   };
+  if (quotas.groups > GROUP_LIMITS.total) throw new EnvError(`NEXUS_QUOTA_GROUPS 最大 ${GROUP_LIMITS.total}（每个账号分组数的上限，管理员也是这个数）`);
 
   const peerUrl = source.NEXUS_PEER_REVOCATION_URL?.trim().replace(/\/+$/, '') || null;
   const peerSecret = source.NEXUS_PEER_REVOCATION_SECRET?.trim() || null;

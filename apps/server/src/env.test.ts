@@ -25,9 +25,13 @@ describe('readEnv (v0.4)', () => {
   });
 
   it('account limits (TN-07): defaults, overrides, and nonsense refused at start', () => {
-    expect(readEnv(base).quotas).toEqual({ items: 5000, wallpapers: 50, icons: 200, storageBytes: 200 * 1048576 });
+    expect(readEnv(base).quotas).toEqual({ items: 5000, wallpapers: 50, icons: 200, storageBytes: 200 * 1048576, groups: 100 });
     expect(readEnv({ ...base, NEXUS_QUOTA_WALLPAPERS: '10', NEXUS_QUOTA_STORAGE_MB: '1024' }).quotas).toMatchObject({ wallpapers: 10, storageBytes: 1024 * 1048576 });
     for (const bad of ['0', '-3', '1.5', 'lots']) expect(() => readEnv({ ...base, NEXUS_QUOTA_ICONS: bad })).toThrow(/NEXUS_QUOTA_ICONS/);
+    // v0.6: groups per account — 100 by default, at most the ceiling of 500 (the administrator's).
+    expect(readEnv({ ...base, NEXUS_QUOTA_GROUPS: '50' }).quotas?.groups).toBe(50);
+    expect(readEnv({ ...base, NEXUS_QUOTA_GROUPS: '500' }).quotas?.groups).toBe(500);
+    for (const bad of ['0', '501', '1.5']) expect(() => readEnv({ ...base, NEXUS_QUOTA_GROUPS: bad })).toThrow(/NEXUS_QUOTA_GROUPS/);
   });
 
   it('ADR-019: cross-product revocation needs both the address and a 32-byte secret, and unified sign-in', () => {

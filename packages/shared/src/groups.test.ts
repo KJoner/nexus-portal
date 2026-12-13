@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { defaultConfig, newUserConfig } from './defaults';
-import { groupDeleteImpact, groupPath, groupTree, GROUP_LIMITS, repairGroupTree, treeProblems, UNFILED } from './groups';
+import { groupCount, groupDeleteImpact, groupPath, groupTree, GROUP_LIMITS, repairGroupTree, treeProblems, UNFILED } from './groups';
 import { applyOp, applyOps, invertOp, normalizeConfig, OpError, type Op } from './ops';
-import type { Category, Config } from './schema';
+import { ConfigSchema, type Category, type Config } from './schema';
 
 /**
  * UI v2 (v12.0.3 N2) 分组树 — spec 06 B06–B10, B16 (rules of the shared reducer; the server and the
@@ -80,15 +80,19 @@ describe('B07 树的非法关系由共享规则拒绝', () => {
     expect(applyOp(c, { type: 'group.move', groupId: 's2', parentId: 'd7' }).categories.find((k) => k.id === 's2')!.parentId).toBe('d7');
   });
 
-  it(`refuses more than ${GROUP_LIMITS.total} groups`, () => {
+  it(`refuses more than ${GROUP_LIMITS.total} groups (v0.6: 未分组 not counted)`, () => {
     let c = base();
-    for (let i = c.categories.length; i < GROUP_LIMITS.total; i++) c = applyOp(c, group(`g${i}`, `组${i}`));
-    expect(c.categories).toHaveLength(GROUP_LIMITS.total);
+    for (let i = 0; groupCount(c.categories) < GROUP_LIMITS.total; i++) c = applyOp(c, group(`g${i}`, `组${i}`));
+    expect(GROUP_LIMITS.total).toBe(500);
+    expect(c.categories.filter((k) => k.id !== UNFILED)).toHaveLength(GROUP_LIMITS.total);
+    // The document with the most groups an account can have still validates.
+    expect(ConfigSchema.safeParse(c).success).toBe(true);
     try {
       applyOp(c, group('one-more', '再一个'));
       expect.unreachable();
     } catch (e) {
       expect((e as OpError).code).toBe('quota_exceeded');
+      expect((e as OpError).quota).toMatchObject({ kind: 'categories', limit: GROUP_LIMITS.total, used: GROUP_LIMITS.total });
     }
   });
 

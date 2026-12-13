@@ -25,7 +25,7 @@ describe.each(DIALECTS)('我的收藏 (%s)', (dialect) => {
   const config = async (cookie: string) => (await (await t.app.request('/api/config', { headers: { cookie } })).json()) as { revision: number; config: { apps: { id: string; name: string; url: string }[]; pins: string[] } };
 
   beforeAll(async () => {
-    t = await buildTestApp({ dialect, idp: await fakeIdp(), legacyPasswordLogin: 'on', quotas: { items: 6, wallpapers: 50, icons: 200, storageBytes: 1 << 30 } });
+    t = await buildTestApp({ dialect, idp: await fakeIdp(), legacyPasswordLogin: 'on', quotas: { items: 6, wallpapers: 50, icons: 200, storageBytes: 1 << 30, groups: 100 } });
     a = await t.loginLegacy();
     b = (await t.loginOidc({ sub: 'member-items', email: 'items@example.org' })).cookie;
   });

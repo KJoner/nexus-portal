@@ -1,6 +1,6 @@
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { AppSchema, DEVICE_SCOPE_LABELS, DEVICE_TOKEN, isDeviceScope, LOCKED_CATEGORY, OpBatchSchema, type DownloadsResponse, type ShortcutGrant, OpError, PAIR_CODE, validateApp, type CatalogResponse, type ConfigResponse, type DeviceScope, type AdminRevocationStatus, type LogoutAllResponse, type RevocationStatusResponse, type RevokeEverywhereResponse, type WallpaperSourcesResponse, CONFLICT_CODES, CONFLICT_HTTP_CODE } from '@nexus/shared';
+import { AppSchema, DEVICE_SCOPE_LABELS, DEVICE_TOKEN, GROUP_LIMITS, isDeviceScope, LOCKED_CATEGORY, OpBatchSchema, type DownloadsResponse, type ShortcutGrant, OpError, PAIR_CODE, validateApp, type CatalogResponse, type ConfigResponse, type DeviceScope, type AdminRevocationStatus, type LogoutAllResponse, type RevocationStatusResponse, type RevokeEverywhereResponse, type WallpaperSourcesResponse, CONFLICT_CODES, CONFLICT_HTTP_CODE } from '@nexus/shared';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -663,7 +663,7 @@ export function createApp(deps: Deps) {
   // v0.5.1: the title is read after the save was answered (never on the shortcut's time).
   const background = deps.background ?? new Background();
   const later = (label: string, task: () => Promise<void>) => background.run(label, task);
-  registerItemsApi(app, { db: repo.db, repo, secrets, icons, fetchTitle, later, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items) });
+  registerItemsApi(app, { db: repo.db, repo, secrets, icons, fetchTitle, later, itemLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items), groupLimit: (u) => (u.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).groups) });
 
   // ── Account (v2) ────────────────────────────────────────────────────────
   app.get('/api/v2/me', async (c) => {
@@ -680,6 +680,7 @@ export function createApp(deps: Deps) {
       session: c.get('session').kind,
       identityLinked: !!u.issuer,
       canLinkIdentity: !!oidc && !u.issuer && c.get('session').kind === 'password',
+      limits: { groups: u.isAdmin ? GROUP_LIMITS.total : (env.quotas ?? DEFAULT_QUOTAS).groups },
     });
   });
 

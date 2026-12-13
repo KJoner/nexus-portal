@@ -7,10 +7,15 @@ export interface AccountQuotas {
   wallpapers: number;
   icons: number;
   storageBytes: number;
+  /**
+   * Groups of 我的收藏 (v0.6, 未分组 not counted). At most GROUP_LIMITS.total (500), the ceiling the
+   * administrator has too; 50 for every account before v0.6.
+   */
+  groups: number;
 }
 
 /** Defaults for accounts other than the administrator (whose server it is: no limits). */
-export const DEFAULT_QUOTAS: AccountQuotas = { items: 5000, wallpapers: 50, icons: 200, storageBytes: 200 * 1024 * 1024 };
+export const DEFAULT_QUOTAS: AccountQuotas = { items: 5000, wallpapers: 50, icons: 200, storageBytes: 200 * 1024 * 1024, groups: 100 };
 
 export class QuotaExceededError extends Error {
   constructor(

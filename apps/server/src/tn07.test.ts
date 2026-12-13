@@ -67,7 +67,7 @@ describe('storage quotas of a member account (TN-07)', () => {
   let member: string;
   let admin: string;
   beforeAll(async () => {
-    t = await buildTestApp({ idp: await fakeIdp(), legacyPasswordLogin: 'on', quotas: { items: 5000, wallpapers: 2, icons: 2, storageBytes: 5 * 1024 * 1024 } });
+    t = await buildTestApp({ idp: await fakeIdp(), legacyPasswordLogin: 'on', quotas: { items: 5000, wallpapers: 2, icons: 2, storageBytes: 5 * 1024 * 1024, groups: 100 } });
     member = (await t.loginOidc({ sub: 'member-1', email: 'm@example.org' })).cookie;
     admin = await t.loginLegacy();
   });
@@ -110,7 +110,7 @@ describe('storage quotas of a member account (TN-07)', () => {
 
 describe('the storage limit in bytes (413)', () => {
   it('a picture that would not fit is QUOTA_EXCEEDED with kind storage', async () => {
-    const t = await buildTestApp({ idp: await fakeIdp(), quotas: { items: 5000, wallpapers: 10, icons: 10, storageBytes: 1 } });
+    const t = await buildTestApp({ idp: await fakeIdp(), quotas: { items: 5000, wallpapers: 10, icons: 10, storageBytes: 1, groups: 100 } });
     try {
       const member = (await t.loginOidc({ sub: 'small' })).cookie;
       const res = await json(await upload(t, member, '/api/wallpapers', await jpeg(1300, 800), 'big.jpg', 'image/jpeg'));
@@ -137,7 +137,7 @@ describe.each(DIALECTS)('quotas hold under concurrency (%s)', (dialect) => {
     const users = new Users(db);
     const r = await users.signIn({ issuer: 'https://id.example.test', subject: 'member' }, 'open');
     if (!r.ok) throw new Error('sign-in');
-    const quota = new Quota(db, { wallpapers: join(dir, 'w'), icons: join(dir, 'i') }, async (id) => (id === LEGACY_ADMIN_ID ? null : { items: 5000, wallpapers: 3, icons: 10, storageBytes: 1 << 30 }));
+    const quota = new Quota(db, { wallpapers: join(dir, 'w'), icons: join(dir, 'i') }, async (id) => (id === LEGACY_ADMIN_ID ? null : { items: 5000, wallpapers: 3, icons: 10, storageBytes: 1 << 30, groups: 100 }));
     const store = new WallpaperStore(db, join(dir, 'w'), quota);
     const add = (n: number) => store.addRemote(r.user.id, `https://images.example.org/${n}.jpg`, `图 ${n}`, { width: 1920, height: 1080 }, '#334455', { source: 'unsplash', ref: `p${n}` });
     return { db, owner: r.user.id, add };

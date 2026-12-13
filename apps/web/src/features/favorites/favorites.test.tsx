@@ -13,6 +13,7 @@ import { resetCatalog, useCatalog } from '../catalog/catalog-store';
 import { AddFavoriteDialog } from './AddFavoriteDialog';
 import { useFavoriteDialogs } from './dialog-store';
 import { draftOf, FavoriteEditor, patchOf, validate } from './FavoriteEditor';
+import { GroupDialog } from './GroupDialogs';
 import { canReorder, groupCounts, inView, matches, pathLabel, sortItems } from './model';
 import { LegacyCatalogRedirect, LegacyLibraryRedirect } from './redirects';
 
@@ -154,6 +155,28 @@ describe('添加收藏 has one primary action', () => {
     expect((screen.getByRole('textbox', { name: /网址/ }) as HTMLInputElement).value).toBe('https://docs.example.org');
     // Typed key by key into the whole dialog: about 2 s alone, more while the server suites run beside it.
   }, 15_000);
+});
+
+describe('v0.6 新建分组按账号的分组上限（/api/v2/me 的 limits.groups）', () => {
+  const me = (groupsLimit?: number) => ({ account: { id: 'u1', displayName: 'U', email: '', emailVerified: false }, product: 'nexus' as const, role: 'user' as const, permissions: [], onboarding: { state: 'ready' as const }, session: 'oidc' as const, identityLinked: true, canLinkIdentity: false, ...(groupsLimit ? { limits: { groups: groupsLimit } } : {}) });
+  beforeEach(() => resetSync(server, 'u1'));
+  it('到达账号上限时直接说明「最多 N 个分组」，不发请求；「未分组」不计数', async () => {
+    useConfigStore.setState({ account: me(5) });
+    render(<GroupDialog task={{ kind: 'create', parentId: null }} categories={groups} items={[]} onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText('分组名称'), '再一个');
+    await userEvent.click(screen.getByRole('button', { name: '新建' }));
+    expect(await screen.findByText('最多 5 个分组；先删除不用的分组')).toBeTruthy();
+  });
+  it('上限之内照常新建；没有上限信息（旧服务器、本机收藏）按 500 算', async () => {
+    for (const account of [me(6), null]) {
+      useConfigStore.setState({ account });
+      render(<GroupDialog task={{ kind: 'create', parentId: null }} categories={groups} items={[]} onClose={() => {}} />);
+      await userEvent.type(screen.getByLabelText('分组名称'), '旅行');
+      await userEvent.click(screen.getByRole('button', { name: '新建' }));
+      expect(screen.queryByText(/个分组；先删除不用的分组/)).toBeNull();
+      cleanup();
+    }
+  });
 });
 
 describe('old links land on the same task', () => {

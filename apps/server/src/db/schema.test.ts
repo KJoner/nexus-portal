@@ -144,4 +144,19 @@ describe('login name column (SQLite v10 → v11, PostgreSQL v4 → v5)', () => {
     await expect(migratePg(db)).rejects.toThrow(`数据库版本（${PG_MIGRATIONS.length + 1}）比当前程序（${PG_MIGRATIONS.length}）新`);
     await db.close();
   });
+
+  it('v0.6 版本栅栏：0.5.x（SQLite 12 / PostgreSQL 6）读不了超过 50 个分组的配置，遇到本版数据库必须拒绝启动', async () => {
+    // 0.5.x validates at most 50 groups: on a larger document it falls back to the template and the
+    // next change stores that over the groups. The fence is a version above what 0.5.x knows.
+    expect(MIGRATIONS.length).toBeGreaterThan(12);
+    expect(PG_MIGRATIONS.length).toBeGreaterThan(6);
+    expect(MIGRATIONS[12]).toMatch(/version fence/);
+    expect(PG_MIGRATIONS[6]).toMatch(/version fence/);
+    const db = await PgliteDatabase.create();
+    expect(await migratePg(db)).toBe(PG_MIGRATIONS.length);
+    await db.close();
+    const sqlite = openDb(':memory:');
+    expect(sqlite.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    await sqlite.close();
+  });
 });

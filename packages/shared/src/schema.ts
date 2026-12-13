@@ -6,7 +6,12 @@ export const MAX_PINS = 36;
  * server inside the account's transaction and, identically, in the browser before anything is sent —
  * so going over is a clear error, never a document that no longer validates.
  */
-export const CONFIG_LIMITS = { apps: 500, categories: 50, engines: 30, pins: MAX_PINS } as const;
+/*
+ * `categories` is the document's array: at most 500 groups (GROUP_LIMITS.total, the ceiling of every
+ * account) plus 未分组. Below that ceiling an account can have a lower limit of its own — the server's
+ * NEXUS_QUOTA_GROUPS (v0.6; 50 for every account before) — checked by the server, not here.
+ */
+export const CONFIG_LIMITS = { apps: 500, categories: 501, engines: 30, pins: MAX_PINS } as const;
 export type ConfigQuotaKind = keyof typeof CONFIG_LIMITS;
 export const DOCK_SIZE_MIN = 3;
 export const DOCK_SIZE_MAX = 7;

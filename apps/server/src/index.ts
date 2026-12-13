@@ -35,7 +35,8 @@ async function main() {
 
   const users = new Users(db);
   // UI v2 (N3): new accounts start with the eight starter sites.
-  const repo = new ConfigRepo(db, undefined, async (id) => ((await users.get(id))?.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS).items), undefined, { starterSites: true });
+  const limitOf = async (id: string) => ((await users.get(id))?.isAdmin ? null : (env.quotas ?? DEFAULT_QUOTAS));
+  const repo = new ConfigRepo(db, undefined, async (id) => (await limitOf(id))?.items ?? null, undefined, { starterSites: true, groupLimit: async (id) => (await limitOf(id))?.groups ?? null });
   // Administrators come only from this server: the access password's account, claimed by a unified
   // identity. Without a password nobody could ever become one (invitations, disabling, status).
   if (result === 'missing' && env.oidc && !(await users.list()).some((u) => u.isAdmin && u.issuer && !u.disabled)) {
